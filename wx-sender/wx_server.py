@@ -43,6 +43,14 @@ if str(HERE) not in sys.path:
 MAX_BODY = 32 * 1024 * 1024  # 32MB，够 2 倍像素比的战绩图
 CHAT_RE = re.compile(r"^[A-Za-z0-9_.@-]{1,127}$")
 
+# 随应用启动时 stdout 是重定向到日志文件的，默认跟随系统代码页（cp936），
+# 中文会写成乱码，这里统一按 UTF-8 写。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def log(message: str) -> None:
     print(f"[{datetime.now():%H:%M:%S}] {message}", flush=True)
@@ -53,8 +61,21 @@ class Bridge:
         self.configPath = configPath
         self.lock = threading.Lock()
         self.queue: list = []
+        self.wake = threading.Event()
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.worker.start()
+        threading.Thread(target=self._warm, daemon=True, name="wx-warm").start()
+
+    def _warm(self) -> None:
+        """后台预绑定：省掉第一次推送现找微信进程的那两三秒。"""
+        time.sleep(1.0)
+        try:
+            from wx_send_core import warmSender
+
+            warmSender(self.configPath)
+            log("原生通道已预热")
+        except Exception as error:
+            log(f"原生通道暂不可用（推送时会再试）：{error}")
 
     def config(self) -> dict:
         return json.loads(self.configPath.read_text(encoding="utf-8-sig"))
@@ -73,6 +94,7 @@ class Bridge:
     def submit(self, job: dict) -> dict:
         with self.lock:
             self.queue.append(job)
+            self.wake.set()
         return {"ok": True, "queued": len(self.queue)}
 
     def describe(self) -> dict:
@@ -173,8 +195,10 @@ class Bridge:
             with self.lock:
                 if self.queue:
                     job = self.queue.pop(0)
+                else:
+                    self.wake.clear()
             if job is None:
-                time.sleep(0.2)
+                self.wake.wait(0.2)
                 continue
             try:
                 self._deliver(job)
@@ -188,8 +212,10 @@ class Bridge:
 
         texts = [job["text"]] if job.get("text") else []
         images = [job["imagePath"]] if job.get("imagePath") else []
+        start = time.perf_counter()
         sendNow(self.configPath, chat, texts, images)
-        log(f"已发送 → {chat}  {job.get('imagePath') or job.get('text', '')[:40]}")
+        cost = (time.perf_counter() - start) * 1000
+        log(f"已发送 → {chat}  {job.get('imagePath') or job.get('text', '')[:40]}  ({cost:.0f}ms)")
 
 
 def buildHandler(bridge: Bridge):
