@@ -15,6 +15,7 @@ import { searchPlayer } from "../api"
 import { dispatchRpaNotify, matchExportBusy, useMatchExport } from "../matchExport"
 import { notifyKey } from "../notifications"
 import { searchServerLabel, searchServerOptions } from "../servers"
+import { playNewMatchChime, unlockSound } from "../sound"
 import type { ChampionSummaryItem, GameAssetBundle, RecentGame, SummonerInfo } from "../types"
 import { riotId } from "../utils"
 import MatchOverviewPanel from "./MatchOverviewPanel.vue"
@@ -66,6 +67,8 @@ type MonitorSettings = {
   autoExportDefault: boolean
   /** 打开应用自动开始监控 */
   autoStart: boolean
+  /** 发现新对局时播放提示音 */
+  sound: boolean
 }
 
 type ExportJob = {
@@ -98,6 +101,7 @@ const DEFAULT_SETTINGS: MonitorSettings = {
   tickMs: 1200,
   autoExportDefault: true,
   autoStart: false,
+  sound: true,
 }
 
 function delay(ms: number) {
@@ -113,6 +117,7 @@ function readSettings(): MonitorSettings {
       tickMs: clampTick(parsed.tickMs),
       autoExportDefault: parsed.autoExportDefault ?? DEFAULT_SETTINGS.autoExportDefault,
       autoStart: parsed.autoStart ?? DEFAULT_SETTINGS.autoStart,
+      sound: parsed.sound ?? DEFAULT_SETTINGS.sound,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -273,12 +278,22 @@ function clearAll() {
   notify({ kind: "info", title: "已清空监控列表", message: "账号列表已删除" })
 }
 
+function onSoundToggle(event: Event) {
+  // 打开开关时试听一声，省得用户不知道会不会响
+  if ((event.target as HTMLInputElement).checked) {
+    unlockSound()
+    playNewMatchChime()
+  }
+}
+
 function startMonitoring() {
   if (monitoring.value) return
   if (!enabledAccounts.value.length) {
     notify({ kind: "info", title: "没有可监控的账号", message: "先在下面添加账号并勾选「监控」" })
     return
   }
+  // 点击是用户手势，顺势解锁音频；否则浏览器会把提示音静音掉
+  unlockSound()
   monitoring.value = true
   lastTickAt = 0
   notify({
@@ -377,6 +392,7 @@ async function checkAccount(account: MonitorAccount) {
     live.foundCount += 1
     live.lastFoundAt = Date.now()
     live.status = "new"
+    if (settings.value.sound) playNewMatchChime()
 
     if (live.autoExport) {
       enqueueExport({ accountId: live.id, label: live.label, game: first, summoner: stats.summoner, attempts: 0 })
@@ -523,6 +539,8 @@ watch(
 onMounted(() => {
   document.addEventListener("visibilitychange", handleVisibilityChange)
   window.addEventListener("focus", resumeAfterHidden)
+  // autoStart 场景没有点击手势，等用户第一次操作时再解锁音频
+  document.addEventListener("pointerdown", unlockSound, { once: true })
   if (settings.value.autoStart && enabledAccounts.value.length) {
     startMonitoring()
   }
@@ -530,6 +548,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", handleVisibilityChange)
+  document.removeEventListener("pointerdown", unlockSound)
   window.removeEventListener("focus", resumeAfterHidden)
   window.clearTimeout(persistTimer)
   stopMonitoring(true)
@@ -578,6 +597,10 @@ onBeforeUnmount(() => {
       <label class="stat-toggle">
         <input v-model="settings.autoStart" type="checkbox" />
         <span>打开软件自动开始</span>
+      </label>
+      <label class="stat-toggle" title="发现新对局时播一声提示音">
+        <input v-model="settings.sound" type="checkbox" @change="onSoundToggle" />
+        <span>新对局提示音</span>
       </label>
     </section>
 
