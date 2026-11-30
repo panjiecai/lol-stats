@@ -434,7 +434,7 @@ async function drainQueue() {
       await waitExportIdle()
       const outcome = await exportMatch(
         { query: account.query, sgpServerId: account.sgpServerId, depth: MONITOR_DEPTH },
-        { known: { game: job.game, summoner: job.summoner } },
+        { known: { game: job.game, summoner: job.summoner }, notify },
       )
 
       if (!outcome.ok) {
@@ -454,11 +454,12 @@ async function drainQueue() {
       }
 
       exportQueue.shift()
-      const rpaText = await dispatchRpaNotify(notify)
+      // 微信推送是后台发送，剪贴板里没有这张图，别再唤起影刀
+      const rpaText = outcome.channel === "clipboard" ? await dispatchRpaNotify(notify) : ""
       notify({
         kind: "success",
         title: `发现新对局：${job.label}`,
-        message: `${outcome.message}${rpaText}，可直接粘贴`,
+        message: `${outcome.message}${rpaText}`,
         duration: 8000,
       })
     }
@@ -474,16 +475,22 @@ async function exportOne(account: MonitorAccount) {
     return
   }
   await waitExportIdle()
-  const outcome = await exportMatch({ query: account.query, sgpServerId: account.sgpServerId, depth: MONITOR_DEPTH })
+  const outcome = await exportMatch(
+    { query: account.query, sgpServerId: account.sgpServerId, depth: MONITOR_DEPTH },
+    { notify },
+  )
   if (!outcome.ok) {
     notify({ kind: "error", title: `${account.label} 导出失败`, message: outcome.message, duration: 7000 })
     return
   }
-  const rpaText = await dispatchRpaNotify(notify)
+  const rpaText = outcome.channel === "clipboard" ? await dispatchRpaNotify(notify) : ""
   notify({
     kind: "success",
-    title: `${account.label} 最新对局已复制`,
-    message: `${outcome.message}${rpaText}，可直接粘贴`,
+    title:
+      outcome.channel === "wx"
+        ? `${account.label} 战绩图已生成`
+        : `${account.label} 最新对局已复制`,
+    message: `${outcome.message}${rpaText}`,
   })
 }
 

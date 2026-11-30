@@ -103,7 +103,7 @@ async function exportLatestMatch(
       isSelf: props.isSelf,
       depth: RECENT_DEPTH,
     },
-    { known },
+    { known, notify },
   )
 
   if (!outcome.ok) {
@@ -116,12 +116,19 @@ async function exportLatestMatch(
     return false
   }
 
-  // 截图已进剪贴板，交给影刀发到微信；这一步失败不影响导出结果
-  const rpaText = await dispatchRpaNotify(notify)
+  // 走剪贴板时才交给影刀；微信推送是后台直接发的，剪贴板里没有这张图
+  const rpaText = outcome.channel === "clipboard" ? await dispatchRpaNotify(notify) : ""
   notify({
     kind: "success",
-    title: detected ? "发现新对局，图片已复制" : "最新对局图片已复制",
-    message: `${outcome.message}${rpaText}，可直接粘贴`,
+    title:
+      outcome.channel === "wx"
+        ? detected
+          ? "发现新对局，正在推送"
+          : "战绩图已生成，正在推送"
+        : detected
+          ? "发现新对局，图片已复制"
+          : "最新对局图片已复制",
+    message: `${outcome.message}${rpaText}`,
   })
   return true
 }

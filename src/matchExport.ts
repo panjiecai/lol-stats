@@ -17,6 +17,12 @@ import { riotId } from "./utils"
 /** 导出前额外等待的渲染时间（等字体、图片解码完成再截图） */
 export const EXPORT_RENDER_WAIT_MS = 250
 
+/**
+ * 导出图在界面上停留的最短时间：截完图别急着收，留出看这一局的时间。
+ * 从舞台真正上屏开始算，截图耗掉的时间计入其中。
+ */
+export const EXPORT_HOLD_MS = 1500
+
 /** 拉取最近战绩的深度：导出只要最新一局，但接口粒度就是这个 */
 export const EXPORT_RECENT_DEPTH = 20
 
@@ -47,7 +53,14 @@ export type MatchExportTarget = {
 }
 
 export type MatchExportOutcome =
-  | { ok: true; message: string; gameId: number; ownerLabel: string }
+  | {
+      ok: true
+      message: string
+      gameId: number
+      ownerLabel: string
+      /** 这张图去了哪里：微信后台推送，还是进了剪贴板 */
+      channel: "wx" | "clipboard"
+    }
   | { ok: false; message: string }
 
 async function loadLatestGame(target: MatchExportTarget, forceRefresh: boolean) {
@@ -55,6 +68,12 @@ async function loadLatestGame(target: MatchExportTarget, forceRefresh: boolean) 
   if (target.isSelf) return loadSelfStats(depth, forceRefresh, false)
   if (!target.query) throw new Error("缺少账号查询信息")
   return searchPlayer(target.query, depth, target.sgpServerId, forceRefresh, false)
+}
+
+/** 舞台从 shownAt 起至少停留 EXPORT_HOLD_MS，已经停够了就不再等 */
+async function holdStage(shownAt: number) {
+  const remain = EXPORT_HOLD_MS - (Date.now() - shownAt)
+  if (remain > 0) await new Promise((resolve) => window.setTimeout(resolve, remain))
 }
 
 /**
@@ -108,10 +127,13 @@ export function useMatchExport() {
    *
    * known 是轮询已经拿到的结果，传进来可以省掉一次 SGP 请求 —— 轮询发现新对局的
    * 场景下，那份数据本来就是刚查出来的。
+   *
+   * notify 用来汇报后台推送的结果：微信发送不阻塞这条流程的返回，
+   * 否则界面要一直等微信（历史实测 0.6~5 秒），图早就该收了。
    */
   async function exportMatch(
     target: MatchExportTarget,
-    options: { known?: { game?: RecentGame; summoner?: SummonerInfo } } = {},
+    options: { known?: { game?: RecentGame; summoner?: SummonerInfo }; notify?: Notify } = {},
   ): Promise<MatchExportOutcome> {
     if (exporting.value) return { ok: false, message: "已有导出任务正在进行，稍后再试" }
     exporting.value = true
@@ -153,6 +175,7 @@ export function useMatchExport() {
 
       await nextTick()
       await document.fonts?.ready
+      const stageShownAt = Date.now()
       await new Promise((resolve) => window.setTimeout(resolve, EXPORT_RENDER_WAIT_MS))
 
       const stage = exportStage.value
@@ -168,18 +191,40 @@ export function useMatchExport() {
       // 后台推送优先：不占剪贴板、不抢前台，截图直接 POST 给本地微信服务
       if (wxPushReady()) {
         const rendered = await renderElementAsPngBase64(stage, renderOptions)
+        const dims = rendered.size ? `（${rendered.size.width}×${rendered.size.height}）` : ""
+
+        // 发出去就算完成：不 await，界面按自己的节奏收图，结果另外弹提示
+        const sentAt = Date.now()
+        void pushPngToWx(rendered.base64)
+          .then((result) => {
+            const cost = ((Date.now() - sentAt) / 1000).toFixed(1)
+            const note = result.failed.length
+              ? `；${result.failed.length} 个群失败：${result.failed.map((item) => item.chat).join("、")}`
+              : ""
+            options.notify?.({
+              kind: "success",
+              title: `微信推送完成 · ${cost}s`,
+              message: `已推送到 ${result.sent.length} 个目标${note}`,
+              duration: 6000,
+            })
+          })
+          .catch((error) => {
+            options.notify?.({
+              kind: "error",
+              title: "微信推送失败",
+              message: error instanceof Error ? error.message : String(error),
+              duration: 9000,
+            })
+          })
+
+        await holdStage(stageShownAt)
         clearStage()
         await nextTick()
 
-        const result = await pushPngToWx(rendered.base64)
-        const size = rendered.size
-        const dims = size ? `（${size.width}×${size.height}）` : ""
-        const note = result.failed.length
-          ? `，${result.failed.length} 个群失败：${result.failed.map((f) => f.chat).join("、")}`
-          : ""
         return {
           ok: true,
-          message: `已推送到 ${result.sent.length} 个微信群${dims}${note}`,
+          channel: "wx",
+          message: `已生成战绩图${dims}，正在推送到微信`,
           gameId: game.gameId,
           ownerLabel: riotId(summoner),
         }
@@ -187,14 +232,19 @@ export function useMatchExport() {
 
       const size = await copyElementAsPng(stage, renderOptions)
 
-      // 截图完成立即隐藏覆盖层，避免遮挡界面
+      // 截图完成后让舞台停够时间，再隐藏覆盖层
+      await holdStage(stageShownAt)
       clearStage()
       await nextTick()
 
-      const message = size
-        ? `己方详情已复制（${size.width}×${size.height}）`
-        : "己方详情已复制"
-      return { ok: true, message, gameId: game.gameId, ownerLabel: riotId(summoner) }
+      const dims = size ? `（${size.width}×${size.height}）` : ""
+      return {
+        ok: true,
+        channel: "clipboard",
+        message: `己方详情已复制${dims}，可直接粘贴`,
+        gameId: game.gameId,
+        ownerLabel: riotId(summoner),
+      }
     } catch (error) {
       clearStage()
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
