@@ -7,9 +7,45 @@
 
 import type { RecentGame } from "../src/types"
 
-export const DEFAULT_BASE = "http://127.0.0.1:17890"
+/** 默认与页面同源：线上由中继转发到机主电脑，本地开发时可用 ?api= 覆盖。 */
+export const DEFAULT_BASE = ""
 const STORAGE_KEY = "lolstats.api.base"
 const QUERY_KEY = "api"
+const SHARE_KEY = "lolstats.sharecode"
+
+/**
+ * 站点前面有平台的门禁：不带分享码的请求会被 403。
+ * 门禁既认 cookie（打开过一次页面就有），也认每次请求上的 `?sharecode=`。
+ * 这里把分享码记下来、贴到每个接口请求上——浏览器禁用 cookie 时也能用。
+ */
+function readShareCode(): string {
+  try {
+    const code = new URLSearchParams(window.location.search).get("sharecode")
+    if (code) {
+      try {
+        localStorage.setItem(SHARE_KEY, code)
+      } catch {
+        /* 存不了也还能用这一次 */
+      }
+      return code
+    }
+  } catch {
+    /* 老浏览器忽略 */
+  }
+  try {
+    return localStorage.getItem(SHARE_KEY) || ""
+  } catch {
+    return ""
+  }
+}
+
+const SHARE_CODE = readShareCode()
+
+function withShareCode(path: string): string {
+  if (!SHARE_CODE) return path
+  const joiner = path.includes("?") ? "&" : "?"
+  return `${path}${joiner}sharecode=${encodeURIComponent(SHARE_CODE)}`
+}
 
 export interface LocalHealth {
   ok: boolean
@@ -21,6 +57,8 @@ export interface LocalHealth {
   playerGames: number
   /** 应用自带的公网隧道地址，没起来时为 null。 */
   tunnel?: string | null
+  /** 反向通道是否已连上中继（网页能不能查数据看这个）。 */
+  relay?: boolean
   /** 隧道 + 本页拼好的分享链接。 */
   share?: string | null
 }
@@ -86,13 +124,17 @@ export function normalizeBase(raw: string): string {
   return value.replace(/\/+$/, "")
 }
 
-/** 连接地址优先级：URL 参数 → 本地保存 → 默认回环地址。 */
+/** 连接地址优先级：URL 参数 → 本地保存（旧隧道地址已失效则忽略） → 同源。 */
 export function resolveApiBase(): string {
   const fromQuery = readQueryBase()
   if (fromQuery) return fromQuery
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved) return normalizeBase(saved)
+    const saved = normalizeBase(localStorage.getItem(STORAGE_KEY) || "")
+    // 以前的分享链接会把一次性隧道地址存进 localStorage，隧道一换就成了死地址。
+    if (saved && !saved.includes("trycloudflare.com") && saved !== "http://127.0.0.1:17890") {
+      return saved
+    }
+    if (saved) localStorage.removeItem(STORAGE_KEY)
   } catch {
     /* 隐私模式下 localStorage 会抛错 */
   }
@@ -121,7 +163,7 @@ async function request<T>(base: string, path: string, timeoutMs: number): Promis
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(`${base}${path}`, {
+    const response = await fetch(`${base}${withShareCode(path)}`, {
       signal: controller.signal,
       mode: "cors",
       cache: "no-store",

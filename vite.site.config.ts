@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [vue()],
   base: "./",
   build: {
-    outDir: fileURLToPath(new URL("./site-dist", import.meta.url)),
+    outDir: fileURLToPath(new URL("./relay/web", import.meta.url)),
     emptyOutDir: true,
     target: "es2020",
     assetsInlineLimit: 4096,

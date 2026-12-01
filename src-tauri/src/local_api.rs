@@ -22,6 +22,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -37,13 +38,25 @@ const API_VERSION: u32 = 1;
 const MAX_LIMIT: usize = 200;
 const DEFAULT_LIMIT: usize = 50;
 
-/// 已发布站点。隧道地址每次启动都不同，/share 负责把两者拼成一条可发的链接。
+/// 已发布站点。网页与接口同源，访客永远只认这一条链接。
 const SITE_BASE: &str = "https://league-fun-rank.app.workbuddy.host/";
 const SITE_SHARE_CODE: &str = "OM76PWU2EG";
+/// 中继：隧道地址每次启动都变，这里负责把最新地址登记过去，
+/// 网页固定访问这个域名，/api/* 由它转发回本机。
+/// 同时连两条部署（WorkBuddy 与 Trae），访客打开任意一条都能通。
+const RELAYS: [&str; 2] = [
+    "https://league-fun-rank.app.workbuddy.host",
+    "https://37n1gjmqsle7f03simb.traesite.cn",
+];
+const RELAY_TOKEN: &str = "lol-stats-owner-OM76PWU2EG";
 
 static TUNNEL_URL: Mutex<Option<String>> = Mutex::new(None);
 static TUNNEL_CHILD: Mutex<Option<Child>> = Mutex::new(None);
 static TUNNEL_STARTING: OnceLock<()> = OnceLock::new();
+/// 反向通道是否连着中继（网页能否查数据只看这个，不再依赖 cloudflared）。
+/// 两条中继各记一个状态，任意一条通就算在线。
+static BRIDGE_PRIMARY: AtomicBool = AtomicBool::new(false);
+static BRIDGE_SECONDARY: AtomicBool = AtomicBool::new(false);
 /// 查任意玩家要借用本机客户端打 SGP，同一时刻只放一个，免得多个访客把它打满。
 static LOOKUP_LOCK: Mutex<()> = Mutex::new(());
 static LOOKUP_LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
@@ -69,8 +82,12 @@ fn find_cloudflared() -> Option<PathBuf> {
     None
 }
 
+/// 隧道兜底通道（默认不启用：快速隧道会被 429 限流，域名还会变）。
+#[allow(dead_code)]
 fn start_tunnel() {
+    eprintln!("[tunnel] 准备启动公网隧道");
     if TUNNEL_STARTING.set(()).is_err() {
+        eprintln!("[tunnel] 隧道只启动一次，跳过");
         return;
     }
     if matches!(
@@ -85,49 +102,66 @@ fn start_tunnel() {
         return;
     };
 
-    let mut command = Command::new(&binary);
-    command
-        .args([
-            "tunnel",
-            "--url",
-            &format!("http://127.0.0.1:{PORT}"),
-            "--no-autoupdate",
-            "--loglevel",
-            "info",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    // 快速隧道会被 Cloudflare 限流（429 provisioning failed），而且上一个隧道
+    // 还没退干净时会抢 metrics 端口。这里统一改成：失败就等一会儿重来。
+    std::thread::spawn(move || loop {
+        let mut command = Command::new(&binary);
+        command
+            .args([
+                "tunnel",
+                "--url",
+                &format!("http://127.0.0.1:{PORT}"),
+                "--metrics",
+                "127.0.0.1:0",
+                "--no-autoupdate",
+                "--loglevel",
+                "info",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
 
-    match command.spawn() {
-        Ok(mut child) => {
-            let stderr = child.stderr.take();
-            if let Ok(mut guard) = TUNNEL_CHILD.lock() {
-                *guard = Some(child);
-            }
-            if let Some(stderr) = stderr {
-                std::thread::spawn(move || {
+        match command.spawn() {
+            Ok(mut child) => {
+                eprintln!("[tunnel] cloudflared 已启动 pid={}", child.id());
+                let stderr = child.stderr.take();
+                if let Ok(mut guard) = TUNNEL_CHILD.lock() {
+                    *guard = Some(child);
+                }
+                if let Some(stderr) = stderr {
                     for line in BufReader::new(stderr).lines().flatten() {
                         if let Some(url) = extract_tunnel_url(&line) {
+                            let mut fresh = false;
                             if let Ok(mut guard) = TUNNEL_URL.lock() {
                                 if guard.is_none() {
                                     eprintln!("[tunnel] 公网地址 {url}");
                                     eprintln!("[tunnel] 分享链接 {}", share_link(&url));
-                                    *guard = Some(url);
+                                    *guard = Some(url.clone());
+                                    fresh = true;
                                 }
                             }
+                            if fresh {
+                                publish_tunnel(&url);
+                            }
+                        } else if line.contains("ERR") || line.contains("failed") {
+                            eprintln!("[tunnel] {line}");
                         }
                     }
-                });
+                }
+                eprintln!("[tunnel] cloudflared 已断开，45 秒后重连");
             }
+            Err(error) => eprintln!("[tunnel] 启动 cloudflared 失败：{error}"),
         }
-        Err(error) => eprintln!("[tunnel] 启动 cloudflared 失败：{error}"),
-    }
+        if let Ok(mut guard) = TUNNEL_URL.lock() {
+            *guard = None;
+        }
+        std::thread::sleep(Duration::from_secs(45));
+    });
 }
 
 fn extract_tunnel_url(line: &str) -> Option<String> {
@@ -141,8 +175,218 @@ fn extract_tunnel_url(line: &str) -> Option<String> {
     Some(host.trim_end_matches('/').to_string())
 }
 
-fn share_link(tunnel: &str) -> String {
-    format!("{SITE_BASE}?sharecode={SITE_SHARE_CODE}&api={tunnel}")
+fn share_link(_tunnel: &str) -> String {
+    format!("{SITE_BASE}?sharecode={SITE_SHARE_CODE}")
+}
+
+/// 把当前隧道地址登记到中继，并每分钟续约一次（中继 3 分钟收不到就判离线）。
+///
+/// 线上域名前面有道分享码门禁：不带会话 cookie 的请求一律 403。
+/// 所以先访问一次入口页拿到 `__wb_rsc`，再带着它去 POST。
+#[allow(dead_code)]
+fn publish_tunnel(url: &str) {
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            eprintln!("[relay] 建不了异步运行时，跳过登记");
+            return;
+        };
+        runtime.block_on(async move {
+            let Ok(client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()
+            else {
+                return;
+            };
+            let entry = format!("{SITE_BASE}?sharecode={SITE_SHARE_CODE}");
+            let endpoint = format!("{}/__publish", RELAYS[0]);
+            let mut cookie: Option<String> = None;
+            let mut announced = false;
+            loop {
+                if cookie.is_none() {
+                    cookie = fetch_site_cookie(&client, &entry).await;
+                }
+                let mut request = client
+                    .post(&endpoint)
+                    .json(&json!({ "url": url, "token": RELAY_TOKEN }));
+                if let Some(value) = cookie.as_deref() {
+                    request = request.header("Cookie", value);
+                }
+                match request.send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                        if !announced {
+                            eprintln!("[relay] 已登记 {} → {url}", RELAYS[0]);
+                            announced = true;
+                        }
+                    }
+                    Ok(resp) => {
+                        // 门禁 cookie 过期时重取一次，下一轮生效。
+                        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+                            cookie = None;
+                        }
+                        eprintln!("[relay] 登记失败：HTTP {}", resp.status());
+                    }
+                    Err(error) => eprintln!("[relay] 登记失败：{error}"),
+                }
+                tokio::time::sleep(Duration::from_secs(20)).await;
+            }
+        });
+    });
+}
+
+/// 访问一次公开入口，把响应里的 cookie 拼成请求头。
+async fn fetch_site_cookie(client: &reqwest::Client, entry: &str) -> Option<String> {
+    let resp = client.get(entry).send().await.ok()?;
+    let pairs: Vec<String> = resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|raw| raw.split(';').next())
+        .map(|pair| pair.trim().to_string())
+        .filter(|pair| pair.contains('='))
+        .collect();
+    if pairs.is_empty() {
+        None
+    } else {
+        Some(pairs.join("; "))
+    }
+}
+
+/// 反向通道：本机主动去中继领任务，执行完再把结果送回去。
+///
+/// 这样公网入口不再依赖 cloudflared 快速隧道：它会被 429 限流，域名每次还都变。
+/// 中继域名固定，只要应用开着，访客随时能连上。
+fn start_bridge() {
+    for (index, base) in RELAYS.iter().enumerate() {
+        let online: &'static AtomicBool = if index == 0 {
+            &BRIDGE_PRIMARY
+        } else {
+            &BRIDGE_SECONDARY
+        };
+        let base = base.to_string();
+        std::thread::spawn(move || bridge_worker(base, online));
+    }
+}
+
+/// 单条中继的领任务循环：断了就退避 3 秒重连，互不影响。
+fn bridge_worker(base: String, online: &'static AtomicBool) {
+    {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            eprintln!("[bridge] 建不了异步运行时，跳过反向通道");
+            return;
+        };
+        runtime.block_on(async move {
+            let Ok(client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(25))
+                .build()
+            else {
+                return;
+            };
+            // 查别人战绩要等 SGP 拉数据，本地这一跳留足时间。
+            let Ok(local) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(150))
+                .build()
+            else {
+                return;
+            };
+            let entry = format!("{base}/?sharecode={SITE_SHARE_CODE}");
+            let pull = format!("{base}/__pull");
+            let result = format!("{base}/__result");
+            let mut cookie: Option<String> = None;
+            let mut announced = false;
+            loop {
+                if cookie.is_none() {
+                    cookie = fetch_site_cookie(&client, &entry).await;
+                }
+                let mut request = client
+                    .post(&pull)
+                    .header("x-relay-token", RELAY_TOKEN)
+                    .json(&json!({}));
+                if let Some(value) = cookie.as_deref() {
+                    request = request.header("Cookie", value);
+                }
+                match request.send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                        if !announced {
+                            eprintln!("[bridge] 已连上中继 {base}");
+                            announced = true;
+                        }
+                        online.store(true, Ordering::Relaxed);
+                        let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+                        let items = body
+                            .get("items")
+                            .and_then(|value| value.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        if items.is_empty() {
+                            continue;
+                        }
+                        let mut outputs = Vec::new();
+                        for item in items {
+                            let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let path = item.get("path").and_then(|v| v.as_str()).unwrap_or("/");
+                            let search = item.get("search").and_then(|v| v.as_str()).unwrap_or("");
+                            let url = format!("http://127.0.0.1:{PORT}{path}{search}");
+                            match local.get(&url).send().await {
+                                Ok(upstream) => {
+                                    let status = upstream.status().as_u16();
+                                    let content_type = upstream
+                                        .headers()
+                                        .get("content-type")
+                                        .and_then(|value| value.to_str().ok())
+                                        .unwrap_or("application/json; charset=utf-8")
+                                        .to_string();
+                                    let text = upstream.text().await.unwrap_or_default();
+                                    outputs.push(json!({
+                                        "id": id, "status": status,
+                                        "contentType": content_type, "body": text,
+                                    }));
+                                }
+                                Err(error) => {
+                                    eprintln!("[bridge] 本地请求失败 {path}: {error}");
+                                    outputs.push(json!({
+                                        "id": id, "status": 502,
+                                        "contentType": "application/json; charset=utf-8",
+                                        "body": json!({ "ok": false, "error": format!("本机接口异常：{error}") }).to_string(),
+                                    }));
+                                }
+                            }
+                        }
+                        let mut request = client
+                            .post(&result)
+                            .header("x-relay-token", RELAY_TOKEN)
+                            .json(&json!({ "items": outputs }));
+                        if let Some(value) = cookie.as_deref() {
+                            request = request.header("Cookie", value);
+                        }
+                        if let Err(error) = request.send().await {
+                            eprintln!("[bridge] 回传结果失败：{error}");
+                        }
+                    }
+                    Ok(resp) => {
+                        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+                            cookie = None;
+                        }
+                        online.store(false, Ordering::Relaxed);
+                        eprintln!("[bridge] 领任务失败：HTTP {}", resp.status());
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                    Err(error) => {
+                        online.store(false, Ordering::Relaxed);
+                        eprintln!("[bridge] 领任务失败：{error}");
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// 应用退出时回收隧道子进程。
@@ -176,8 +420,8 @@ pub fn start() {
             }
         };
         eprintln!("[api] 本地只读服务已启动 http://{addr}/api/health");
-        // 监听就绪后再拉隧道，免得 cloudflared 一上来就连到空端口。
-        start_tunnel();
+        // 反向通道优先：不依赖隧道，也绕开快速隧道的 429 限流。
+        start_bridge();
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
@@ -433,6 +677,7 @@ fn health_payload() -> Result<Value, String> {
         .query_row("SELECT COUNT(*) FROM player_match_index", [], |row| row.get(0))
         .unwrap_or(0);
     let tunnel = tunnel_url();
+    let relay = BRIDGE_PRIMARY.load(Ordering::Relaxed) || BRIDGE_SECONDARY.load(Ordering::Relaxed);
     Ok(json!({
         "ok": true,
         "app": "lol-stats",
@@ -442,8 +687,9 @@ fn health_payload() -> Result<Value, String> {
         "players": players,
         "matches": matches,
         "playerGames": games,
+        "relay": relay,
         "tunnel": tunnel,
-        "share": tunnel.as_deref().map(share_link),
+        "share": format!("{SITE_BASE}?sharecode={SITE_SHARE_CODE}"),
     }))
 }
 

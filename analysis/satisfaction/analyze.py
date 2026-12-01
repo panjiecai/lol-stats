@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""爽感值 / 全英雄爽度排行 v2 —— 两层模型。
+"""爽感值 / 全英雄爽度排行 v3 —— 三层模型。
 
-第一层（廉价爽）：击杀、爆发、主宰。通用、易得、上限有限。
-第二层（独特爽）：英雄专属强化组合（胡法）。有机制独特性，权重更高。
+L1 表现爽：爆杀 / 臭肉 / 丢子 / 数值。只是这一局打得好，封顶 70。
+L2 通用爽：跨英雄普遍的强化组合（双爆、叠层、高 CD、全增伤、左脚踩右脚）。
+L3 独特爽：英雄 × 强化的专属协同（含通用家族被某个英雄放大）。
 
 用法：
   python analyze.py --limit 5000
@@ -26,6 +27,9 @@ import sqlite3
 import sys
 from collections import Counter, defaultdict
 
+from tiers import (KNOWN_SIGNATURES, detect_families, item_panel, load_items,
+                   resolve_families)
+
 sys.stdout.reconfigure(encoding="utf-8")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,7 +51,14 @@ ROLE_CN = {"Marksman": "射手", "Assassin": "刺客", "Mage": "法师",
            "Tank": "坦克", "Support": "辅助", "Fighter": "战士"}
 ARCH_CN = {"burst": "爆发秒人", "siege": "居家办公", "tank": "不死战神",
            "utility": "团队发动机", "generic": "通用强化"}
+PERF_CN = {"burst": "爆杀", "tank": "臭肉", "kite": "丢子", "stat": "数值"}
 CRIT_WORDS = ("珠光", "暴击", "易损", "无尽", "收集者", "关键暴击")
+
+# 由 main() 在启动时填好：强化家族（已展开成 id）与家族拟合结果。
+FAMILIES: list[dict] = []
+FAMILY_FIT: dict[str, dict] = {}
+FAMILY_HERO: dict[tuple[int, str], dict] = {}
+SIGNATURE_FAMILIES: dict[int, list[dict]] = {}
 
 # 数据只能看到结果，看不到“为什么独特”；这里只给已确认机制加一点独特性权重。
 MECHANIC_NOTES = {
@@ -92,6 +103,8 @@ def load_meta():
         champs[int(item["key"])] = {
             "name": item["title"], "title": item["name"],
             "tags": item.get("tags") or [], "alias": alias,
+            "ad": (item.get("stats") or {}).get("attackdamage", 60) or 60,
+            "adlvl": (item.get("stats") or {}).get("attackdamagelvl", 3) or 3,
         }
     augs = json.load(open(os.path.join(DATA, "augments_zh_cn.json"), encoding="utf-8"))
     aug_meta = {}
@@ -116,8 +129,8 @@ def iter_games(con, since_ms, limit=0):
     return con.execute(sql, (QUEUE_ARAM, MIN_DURATION, since_ms))
 
 
-def analyze_game(game, aug_meta):
-    """返回每个参战者的基础数据 + 廉价爽维度。"""
+def analyze_game(game, aug_meta, champs):
+    """返回每个参战者的基础数据 + 三层爽感素材。"""
     ps = game.get("participants") or []
     if len(ps) != 10:
         return None
@@ -223,8 +236,41 @@ def analyze_game(game, aug_meta):
             highlight = max(highlight, 0.6)
         highlight_joy = 100 * highlight
 
+        cid = q.get("championId") or 0
+        item_ids = [s.get(f"item{i}") or 0 for i in range(7)]
+        panel = item_panel(item_ids)
+        level = s.get("champLevel", 0) or 0
+        meta_champ = champs.get(cid) or {}
+        ad_est = (meta_champ.get("ad", 60)
+                  + meta_champ.get("adlvl", 3) * max(0, level - 1) * 0.72
+                  + panel["ad"])
+        panel_power = ad_est + 0.7 * panel["ap"] + 0.01 * panel["hp"]
+
+        # —— L1 表现爽：四种「这局打得爽」的样子，和胡没胡无关 ——
+        taken_per_min = taken / minutes
+        mitigated_share = (s.get("damageSelfMitigated", 0) or 0) / max(taken, 1)
+        cd_move = panel["haste"] + panel["mobility"]
+        burst = 100 * (0.30 * clamp01(kpm / 1.1) + 0.25 * clamp01(kill_share / 0.36)
+                       + 0.25 * clamp01(dmg_share / 0.38) + 0.20 * clamp01(dpm / 3400))
+        tank = 100 * (0.40 * clamp01(taken_share / 0.30) + 0.25 * clamp01(taken_per_min / 3000)
+                      + 0.20 * clamp01((15 - deaths) / 12) + 0.15 * clamp01(mitigated_share / 0.45))
+        kite = 100 * (0.30 * clamp01(damage_joy / 85) + 0.25 * clamp01((15 - deaths) / 12)
+                      + 0.20 * clamp01(cd_move / 5)
+                      + 0.25 * clamp01(max(heal_share, control_share) / 0.28))
+        stat = 100 * (0.50 * clamp01((panel["ad"] + 0.7 * panel["ap"]
+                                      + 0.01 * panel["hp"]) / 300)
+                      + 0.30 * clamp01(gold_share / 0.30)
+                      + 0.20 * clamp01(len([i for i in item_ids if i]) / 7))
+        parts = {"burst": burst, "tank": tank, "kite": kite, "stat": stat}
+        perf_type = max(parts, key=parts.get)
+        # 只用最高项会让每局都接近满分；留一点「偏科」的权重，分布才拉得开。
+        perf = 0.65 * parts[perf_type] + 0.35 * (sum(parts.values()) / 4)
+
+        families = detect_families(aug, item_ids, FAMILIES)
+        combo_power_raw = 100 * max([f["strength"] for f in families], default=0.0)
+
         rows.append({
-            "championId": q.get("championId") or 0,
+            "championId": cid,
             "puuid": identity.get(q.get("participantId")) or q.get("puuid") or "",
             "kills": kills, "deaths": deaths, "assists": assists,
             "damage": dmg, "gold": gold, "taken": taken, "heal": heal, "control": control,
@@ -239,6 +285,13 @@ def analyze_game(game, aug_meta):
             "killJoy": kill_joy, "damageJoy": damage_joy, "domination": domination,
             "buildJoy": build_joy, "highlightJoy": highlight_joy,
             "genericRaw": max(0.0, min(100.0, generic)),
+            "perfRaw": round(perf, 2),
+            "perfType": perf_type,
+            "perfParts": {k: round(v, 1) for k, v in parts.items()},
+            "families": families,
+            "familyPower": round(combo_power_raw, 1),
+            "panel": {"ad": round(ad_est, 1), "ap": panel["ap"],
+                      "haste": panel["haste"], "mobility": panel["mobility"]},
         })
     return rows
 
@@ -291,6 +344,8 @@ def export_frontend_asset(summary, heroes, combos_by_hero, aug_meta, pop_avgs):
             "roleCn": ROLE_CN.get(h["role"], h["role"]),
             "fun": h["fun"], "unique": h["unique"], "basic": h["basic"],
             "stability": h["stability"], "rank": h["rank"], "winRank": h["winRank"],
+            "universal": h.get("universal", 0.0),
+            "sigFamilies": h.get("signatureFamilies", []),
             "roleRank": h.get("roleRank"), "roleSize": h.get("roleSize"),
             "winRate": round(h["winRate"], 4), "n": h["n"],
             "median": round(h["median"], 1), "p90": round(h["p90"], 1),
@@ -321,6 +376,24 @@ def export_frontend_asset(summary, heroes, combos_by_hero, aug_meta, pop_avgs):
         "populationCurve": curve,
         "combos": combos,
         "heroes": rows,
+        "familyDefs": [{
+            "id": f["id"], "name": f["name"], "need": f["need"], "desc": f["desc"],
+            "augIds": sorted(f["augIds"]), "requireIds": sorted(f["requireIds"]),
+            "items": f.get("items") or [],
+        } for f in FAMILIES],
+        "familyFit": FAMILY_FIT,
+        "knownSignatures": {str(k): v for k, v in KNOWN_SIGNATURES.items()},
+        # 强化 id → 中文名 / 稀有度：前端要逐局展示「这局选了哪几个海克斯」，
+        # 不能依赖运行时的游戏资产表（网页端没有那份数据）。
+        "augmentNames": {str(k): v["name"] for k, v in aug_meta.items()},
+        "augmentRarity": {str(k): v["rarity"] for k, v in aug_meta.items()},
+        "itemStats": {
+            str(iid): [round(info["ad"], 1), round(info["ap"], 1), info["hp"],
+                       info["haste"], info["mobility"], round(info["crit"], 3)]
+            for iid, info in load_items().items()
+            if info["ad"] or info["ap"] or info["hp"] or info["haste"]
+            or info["mobility"] or info["crit"]
+        },
     }
     path = os.path.join(asset_dir, "satisfaction-data.json")
     with open(path, "w", encoding="utf-8") as f:
@@ -337,6 +410,8 @@ def main():
 
     os.makedirs(OUT, exist_ok=True)
     champs, aug_meta = load_meta()
+    load_items()
+    FAMILIES.extend(resolve_families(aug_meta))
     since_ms = int(dt.datetime.strptime(args.since, "%Y-%m-%d").timestamp() * 1000)
     con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
 
@@ -373,32 +448,39 @@ def main():
             game = json.loads(gj)
         except Exception:
             continue
-        rows = analyze_game(game, aug_meta)
+        rows = analyze_game(game, aug_meta, champs)
         if not rows:
             continue
         total_games += 1
         for p in rows:
-            all_raw.append(p["genericRaw"])
+            all_raw.append(p["perfRaw"])
             cid = p["championId"]
-            champ_scores[cid].append(p["genericRaw"])
+            champ_scores[cid].append(p["perfRaw"])
             st = champ_stats[cid]
             st["n"] += 1
             st["wins"] += 1 if p["win"] else 0
             st["kills"] += p["kills"]; st["deaths"] += p["deaths"]; st["assists"] += p["assists"]
             st["dmg"] += p["dmgShare"]; st["taken"] += p["takenShare"]
             st["heal"] += p["healShare"]; st["control"] += p["controlShare"]
-            st["generic"] += p["genericRaw"]; st["aug"] += len(p["augments"])
+            st["generic"] += p["perfRaw"]; st["aug"] += len(p["augments"])
+            for fam in p["families"]:
+                bucket = FAMILY_HERO.setdefault((cid, fam["id"]),
+                                                {"n": 0, "wins": 0, "generic": 0.0, "dmg": 0.0})
+                bucket["n"] += 1
+                bucket["wins"] += 1 if p["win"] else 0
+                bucket["generic"] += p["perfRaw"]
+                bucket["dmg"] += p["dmgShare"]
             for a in p["augments"]:
                 s = single[(cid, a)]
                 s["n"] += 1
                 s["wins"] += 1 if p["win"] else 0
-                s["generic"] += p["genericRaw"]
+                s["generic"] += p["perfRaw"]
                 s["dmg"] += p["dmgShare"]; s["kills"] += p["kills"]
                 s["deaths"] += p["deaths"]; s["assists"] += p["assists"]
                 s["taken"] += p["takenShare"]; s["heal"] += p["healShare"]
                 s["control"] += p["controlShare"]
             pa = player_avg[p["puuid"]]
-            pa["n"] += 1; pa["sum"] += p["genericRaw"]
+            pa["n"] += 1; pa["sum"] += p["perfRaw"]
             if p["puuid"] == owner_puuid:
                 personal.append({
                     "gameId": p["gameId"], "gameCreation": p["gameCreation"],
@@ -413,6 +495,9 @@ def main():
                     "killJoy": round(p["killJoy"], 1), "damageJoy": round(p["damageJoy"], 1),
                     "domination": round(p["domination"], 1), "buildJoy": round(p["buildJoy"], 1),
                     "highlightJoy": round(p["highlightJoy"], 1), "genericRaw": p["genericRaw"],
+                    "perfRaw": p["perfRaw"], "perfType": p["perfType"],
+                    "perfParts": p["perfParts"], "families": p["families"],
+                    "panel": p["panel"],
                 })
 
     all_sorted = sorted(all_raw)
@@ -433,6 +518,64 @@ def main():
             "heal": st["heal"] / st["n"], "control": st["control"] / st["n"],
             "generic": gen(st["generic"] / st["n"]),
         }
+
+    # —— 家族拟合：同样一套组合，在很多英雄身上都成立 = 通用爽；
+    #    只在少数英雄身上有额外收益 = 英雄专属（L3）。
+    for family in FAMILIES:
+        fitted = []
+        for (cid, fid), bucket in FAMILY_HERO.items():
+            if fid != family["id"] or cid not in base or bucket["n"] < 25:
+                continue
+            fitted.append({
+                "cid": cid, "n": bucket["n"],
+                "lift": gen(bucket["generic"] / bucket["n"]) - base[cid]["generic"],
+                "win": bucket["wins"] / bucket["n"] - base[cid]["win"],
+            })
+        lifts = sorted(x["lift"] for x in fitted)
+        median = quantile(lifts, 0.5) if lifts else 0.0
+        universal = len(fitted) >= 20
+        FAMILY_FIT[family["id"]] = {
+            "id": family["id"], "name": family["name"], "desc": family["desc"],
+            "members": family["members"],
+            "breadth": len(fitted),
+            "medianLift": round(median, 2),
+            "universal": universal,
+        }
+        if not universal:
+            continue
+        for row in fitted:
+            if row["n"] < 40 or row["lift"] < median + 4:
+                continue
+            SIGNATURE_FAMILIES.setdefault(row["cid"], []).append({
+                "id": family["id"], "name": family["name"],
+                "power": round(100 * (0.6 * clamp01(row["lift"] / 18)
+                                      + 0.4 * clamp01(row["win"] / 0.08)), 1),
+                "lift": round(row["lift"], 1), "n": row["n"],
+            })
+
+    def family_score(hit, fit=None):
+        info = fit or FAMILY_FIT.get(hit["id"]) or {}
+        lift01 = clamp01((max(0.0, info.get("medianLift", 0)) + 2) / 14)
+        return round(100 * (0.60 * hit["strength"] + 0.40 * lift01), 1)
+
+    print("families:", [(k, v["breadth"], v["medianLift"], "通用" if v["universal"] else "专属")
+                        for k, v in FAMILY_FIT.items()])
+
+    # 机制写在脸上的英雄专属协同：样本不够也认，强度按「明确机制」给。
+    for cid, fam_ids in KNOWN_SIGNATURES.items():
+        if cid not in base:
+            continue
+        existing = {x["id"] for x in SIGNATURE_FAMILIES.get(cid, [])}
+        for fid in fam_ids:
+            fit = FAMILY_FIT.get(fid)
+            bucket = FAMILY_HERO.get((cid, fid))
+            if not fit or not bucket or fid in existing or bucket["n"] < 10:
+                continue
+            SIGNATURE_FAMILIES.setdefault(cid, []).append({
+                "id": fid, "name": fit["name"], "power": 85.0,
+                "lift": round(gen(bucket["generic"] / bucket["n"]) - base[cid]["generic"], 1),
+                "n": bucket["n"], "curated": True,
+            })
 
     single_lift = {}
     for (cid, aid), s in single.items():
@@ -476,7 +619,7 @@ def main():
             game = json.loads(gj)
         except Exception:
             continue
-        rows = analyze_game(game, aug_meta)
+        rows = analyze_game(game, aug_meta, champs)
         if not rows:
             continue
         for p in rows:
@@ -485,7 +628,7 @@ def main():
             cands = sorted(set(a for a in p["augments"] if a in allowed))
             if len(cands) < 2:
                 continue
-            g = gen(p["genericRaw"])
+            g = p["perfRaw"]
             for a, b in itertools.combinations(cands, 2):
                 r = pair[(cid, a, b)]
                 r["n"] += 1
@@ -648,9 +791,33 @@ def main():
         else:
             h["unique"] = round(0.65 * best_power + 0.15 * count_score
                                 + 0.10 * lp + 0.10 * cp, 1)
+        sig_power = max([x["power"] for x in SIGNATURE_FAMILIES.get(h["championId"], [])],
+                        default=0.0)
+        if sig_power:
+            h["unique"] = max(h["unique"], round(0.80 * sig_power, 1))
         h["basic"] = round(0.60 * h["medianPct"] + 0.20 * h["p90Pct"] + 0.20 * h["highRatePct"], 1)
         h["stability"] = round(100 - h["lowRatePct"], 1)
-        h["fun"] = round(0.75 * h["unique"] + 0.15 * h["basic"] + 0.10 * h["stability"], 1)
+
+    # 通用爽的可达性：这个英雄有多容易吃到「跨英雄都成立」的强化组合。
+    for h in heroes:
+        cid = h["championId"]
+        hit_games = 0
+        strengths = []
+        for fam_id, fit in FAMILY_FIT.items():
+            if not fit["universal"]:
+                continue
+            bucket = FAMILY_HERO.get((cid, fam_id))
+            if not bucket:
+                continue
+            hit_games += bucket["n"]
+            strengths.append(100 * (0.6 * 0.55 + 0.4 * clamp01((fit["medianLift"] + 2) / 14)))
+        hit_rate = min(1.0, hit_games / max(1, h["n"]))
+        strength = sum(strengths) / len(strengths) if strengths else 0.0
+        h["universal"] = round(100 * (0.55 * clamp01(hit_rate / 0.55) + 0.45 * strength / 100), 1)
+        h["signatureFamilies"] = sorted(SIGNATURE_FAMILIES.get(cid, []),
+                                        key=lambda x: x["power"], reverse=True)[:3]
+        h["fun"] = round(0.50 * h["unique"] + 0.30 * h["universal"]
+                         + 0.12 * h["basic"] + 0.08 * h["stability"], 1)
 
     heroes.sort(key=lambda x: x["fun"], reverse=True)
     for i, h in enumerate(heroes, 1):
@@ -696,7 +863,7 @@ def main():
         meta = champs.get(g["championId"]) or {"name": str(g["championId"]), "title": ""}
         g["championName"] = meta["name"]
         g["championTitle"] = meta.get("title", "")
-        g["generic"] = gen(g["genericRaw"])
+        g["generic"] = gen(g["perfRaw"])
         combo = None
         for c in combos_by_hero.get(g["championId"], []):
             if c["power"] >= 55 and c["a"] in g["augments"] and c["b"] in g["augments"]:
@@ -716,14 +883,33 @@ def main():
             "killJoy": g["killJoy"], "genericRaw": g["genericRaw"],
         }, combo["arch"] if combo else "generic")
         g["execution"] = round(exec_score, 1)
-        adjusted = 0.45 * g["generic"] + 0.55 * exec_score if combo else g["generic"]
-        g["adjustedBase"] = round(adjusted, 1)
-        base_cap = min(72.0, adjusted)
-        combo_power = combo["power"] if combo else 0.0
-        g["score"] = round(min(100.0, base_cap * (1 + 0.45 * combo_power / 100)
-                               + 0.04 * g["buildJoy"] + 0.02 * g["highlightJoy"]), 1)
-        g["buildBonus"] = round(0.04 * g["buildJoy"], 1)
+        l1 = gen(g["perfRaw"])
+        hero_sig_ids = {x["id"] for x in SIGNATURE_FAMILIES.get(g["championId"], [])}
+        l2_hits, l3_hits = [], []
+        for fam in g["families"]:
+            fit = FAMILY_FIT.get(fam["id"]) or {}
+            if fit.get("universal") and fam["id"] not in hero_sig_ids:
+                l2_hits.append(fam)
+            else:
+                l3_hits.append(fam)
+        l2 = max([family_score(f) for f in l2_hits], default=0.0)
+        l3 = max([combo["power"] if combo else 0.0] + [family_score(f) for f in l3_hits],
+                 default=0.0)
+        base_score = min(70.0, 0.78 * l1 + 0.22 * exec_score)
+        g["score"] = round(min(100.0, base_score + 0.14 * l2 + 0.30 * l3
+                               + 0.02 * g["highlightJoy"]), 1)
+        g["adjustedBase"] = round(base_score, 1)
+        g["buildBonus"] = 0.0
         g["highlightBonus"] = round(0.02 * g["highlightJoy"], 1)
+        g["tiers"] = {
+            "l1": round(l1, 1), "l2": round(l2, 1), "l3": round(l3, 1),
+            "perfType": g["perfType"], "perfCn": PERF_CN.get(g["perfType"], g["perfType"]),
+            "families": [f["name"] for f in g["families"]],
+            "l2Families": [f["name"] for f in l2_hits],
+            "l3Families": [f["name"] for f in l3_hits],
+            "label": ("独特爽" if l3 > 0 else
+                      ("通用爽" if l2 > 0 else PERF_CN.get(g["perfType"], "表现爽"))),
+        }
         g["augmentNames"] = [(aug_meta.get(a) or {}).get("name", str(a)) for a in g["augments"]]
 
     pop_avgs = sorted(gen(pa["sum"] / pa["n"]) for pa in player_avg.values() if pa["n"] >= 20)
@@ -738,6 +924,9 @@ def main():
         trend = (sum(g["score"] for g in recent10) / len(recent10)
                  - sum(g["score"] for g in prev10) / len(prev10)) if len(prev10) >= 5 else 0.0
         dims = {
+            "perf": sum(g["tiers"]["l1"] for g in personal) / len(personal),
+            "universal": sum(g["tiers"]["l2"] for g in personal) / len(personal),
+            "signature": sum(g["tiers"]["l3"] for g in personal) / len(personal),
             "kill": sum(g["killJoy"] for g in personal) / len(personal),
             "damage": sum(g["damageJoy"] for g in personal) / len(personal),
             "build": sum(g["buildJoy"] for g in personal) / len(personal),

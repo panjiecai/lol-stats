@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed, ref, watch } from "vue"
 import { Flame, Info, Sparkles, Trophy } from "lucide-vue-next"
 import {
+  augmentLabel,
+  augmentRarityOf,
   buildAugmentRarityMap,
   buildSatisfactionProfile,
+  explainGame,
   rankHeroes,
   satisfactionData,
   type FunRankMode,
@@ -24,6 +27,12 @@ const dataset = satisfactionData
 const rankMode = ref<FunRankMode>("fun")
 const roleFilter = ref("")
 const showAll = ref(false)
+/** 统计范围：0 表示全部可选对局。 */
+const sampleLimit = ref(50)
+const SAMPLE_PRESETS = [20, 50, 100, 0]
+const PAGE_SIZE = 8
+const page = ref(1)
+const expandedId = ref<number | null>(null)
 
 const rarityMap = computed(() => buildAugmentRarityMap(props.augments || []))
 
@@ -31,8 +40,72 @@ const profile = computed(() =>
   buildSatisfactionProfile(props.games, {
     augmentRarity: rarityMap.value.size ? rarityMap.value : undefined,
     championNameOf: (championId) => championLabel(championId),
+    limit: sampleLimit.value || 999,
   }),
 )
+
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(profile.value.games.length / PAGE_SIZE)),
+)
+/** 可参与统计的局数（已按模式与时长过滤），用来禁用超出范围的档位。 */
+const aramCount = computed(
+  () =>
+    props.games.filter(
+      (game) => game.queueId === dataset.queueId && (game.gameDuration || 0) >= dataset.minDuration,
+    ).length,
+)
+const pagedGames = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE
+  return profile.value.games.slice(start, start + PAGE_SIZE)
+})
+const explainMap = computed(
+  () => new Map(profile.value.games.map((game) => [game.gameId, explainGame(game)])),
+)
+
+watch([sampleLimit, () => profile.value.games.length], () => {
+  page.value = 1
+  expandedId.value = null
+})
+
+// 本地缓存里可能不足 50 局，档位要自动降到能覆盖的最近一档，避免高亮着一个禁用项。
+watch(
+  aramCount,
+  (count) => {
+    if (sampleLimit.value && sampleLimit.value > count) {
+      sampleLimit.value = [20, 50, 100].filter((preset) => preset <= count).pop() ?? 0
+    }
+  },
+  { immediate: true },
+)
+
+function toggleGame(game: GameSatisfaction) {
+  expandedId.value = expandedId.value === game.gameId ? null : game.gameId
+}
+
+const assetName = computed(() => {
+  const map = new Map<number, string>()
+  for (const entry of props.augments || []) {
+    if (entry?.id) map.set(entry.id, entry.name)
+  }
+  return map
+})
+
+function augName(id: number) {
+  return assetName.value.get(id) || augmentLabel(id)
+}
+
+function augTone(id: number) {
+  const raw = (props.augments || []).find((entry) => entry.id === id)?.rarity
+  const rarity = raw ? raw.replace(/^k/, "").toLowerCase() : augmentRarityOf(id)
+  if (rarity === "prismatic") return "prismatic"
+  if (rarity === "silver" || rarity === "bronze") return "silver"
+  return "gold"
+}
+
+function goPage(next: number) {
+  page.value = Math.min(totalPages.value, Math.max(1, next))
+  expandedId.value = null
+}
 
 function championLabel(championId: number) {
   const name = championName(props.champions, championId)
@@ -64,17 +137,12 @@ const visibleRows = computed(() => (showAll.value ? rankedRows.value : rankedRow
 const bottomRows = computed(() => dataset.heroes.slice(-3).reverse())
 
 const dimRows = computed(() => [
-  { key: "kill", label: "击杀", value: profile.value.dims.kill, hint: "击杀数、伤害转化、参团" },
-  { key: "damage", label: "输出", value: profile.value.dims.damage, hint: "伤害占比、分均伤害" },
-  { key: "build", label: "成型", value: profile.value.dims.build, hint: "强化数量与稀有度、装备" },
-  { key: "domination", label: "主宰", value: profile.value.dims.domination, hint: "胜负、人头差、结束速度" },
-  { key: "highlight", label: "高光", value: profile.value.dims.highlight, hint: "零死多杀、超神、40% 伤占" },
-  { key: "combo", label: "胡法", value: profile.value.dims.combo, hint: "英雄专属强化组合强度" },
+  { key: "perf", label: "L1 表现", value: profile.value.dims.perf ?? 0, hint: "爆杀 / 臭肉 / 丢子 / 数值，只是这局打得好" },
+  { key: "universal", label: "L2 通用", value: profile.value.dims.universal ?? 0, hint: "双爆、叠层、高 CD、全增伤、左脚踩右脚" },
+  { key: "signature", label: "L3 独特", value: profile.value.dims.signature ?? 0, hint: "英雄专属爽法（大法师寒冰、暴击卢锡安…）" },
 ])
 
 const chartGames = computed(() => profile.value.games.slice(0, 20).reverse())
-
-const recentGames = computed(() => profile.value.games.slice(0, 10))
 
 const hasData = computed(() => profile.value.dataReady)
 
@@ -98,8 +166,12 @@ function fixed(value: number, digits = 1) {
 }
 
 function comboText(game: GameSatisfaction) {
-  if (!game.combo) return "—"
-  return `${game.combo.label} · ${game.combo.archCn}`
+  if (game.combo) return `${game.combo.label} · ${game.combo.archCn}`
+  const tier = game.tiers
+  if (!tier) return "—"
+  if (tier.l3 > 0) return `${tier.perfCn} + 独特爽`
+  if (tier.l2 > 0) return `${tier.perfCn} + 通用爽`
+  return `${tier.perfCn}局`
 }
 
 function gameTime(timestamp: number) {
@@ -189,10 +261,25 @@ function rankScore(row: HeroFunRow) {
         </section>
       </div>
 
+      <div class="sat-sample">
+        <span class="sat-sample-label">统计范围</span>
+        <button
+          v-for="preset in SAMPLE_PRESETS"
+          :key="preset"
+          type="button"
+          :disabled="preset > aramCount"
+          :class="{ active: sampleLimit === preset }"
+          @click="sampleLimit = preset"
+        >
+          {{ preset ? `近 ${preset} 局` : "全部" }}
+        </button>
+        <em>只统计海克斯大乱斗，取最近 {{ profile.sampleGames }} 局</em>
+      </div>
+
       <section class="sat-games">
         <header>
-          <span>最近 {{ recentGames.length }} 局明细</span>
-          <em>胡法局带金框</em>
+          <span>逐局明细 · 第 {{ page }} / {{ totalPages }} 页</span>
+          <em>点一行展开：海克斯选择 + 为什么爽 / 怎么胡的 / 为什么不爽 / 烂在哪</em>
         </header>
         <table>
           <thead>
@@ -202,29 +289,94 @@ function rankScore(row: HeroFunRow) {
               <th>结果</th>
               <th>K / D / A</th>
               <th>伤害占比</th>
-              <th>本局胡法</th>
+              <th>爽感层级</th>
               <th class="num">爽感</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="game in recentGames" :key="game.gameId" :class="{ combo: Boolean(game.combo) }">
-              <td class="dim">{{ gameTime(game.gameCreation) }}</td>
-              <td class="champ">{{ championLabel(game.championId) }}</td>
-              <td :class="game.win ? 'win' : 'lose'">{{ game.win ? "胜" : "负" }}</td>
-              <td>{{ game.kills }} / {{ game.deaths }} / {{ game.assists }}</td>
-              <td>{{ percent(game.dmgShare) }}</td>
-              <td class="combo-cell">
-                <span v-if="game.combo" class="combo-pill" :class="game.combo.arch">
-                  {{ comboText(game) }}
-                </span>
-                <span v-else class="dim">—</span>
-              </td>
-              <td class="num">
-                <strong :class="['score', scoreTone(game.score)]">{{ fixed(game.score) }}</strong>
-              </td>
-            </tr>
+            <template v-for="game in pagedGames" :key="game.gameId">
+              <tr
+                :class="{ combo: Boolean(game.combo), open: expandedId === game.gameId }"
+                @click="toggleGame(game)"
+              >
+                <td class="dim">{{ gameTime(game.gameCreation) }}</td>
+                <td class="champ">{{ championLabel(game.championId) }}</td>
+                <td :class="game.win ? 'win' : 'lose'">{{ game.win ? "胜" : "负" }}</td>
+                <td>{{ game.kills }} / {{ game.deaths }} / {{ game.assists }}</td>
+                <td>{{ percent(game.dmgShare) }}</td>
+                <td class="combo-cell">
+                  <span v-if="game.combo" class="combo-pill" :class="game.combo.arch">
+                    {{ comboText(game) }}
+                  </span>
+                  <span v-else class="dim">{{ game.tiers?.label || "—" }}</span>
+                </td>
+                <td class="num">
+                  <strong :class="['score', scoreTone(game.score)]">{{ fixed(game.score) }}</strong>
+                  <span class="expand-hint">{{ expandedId === game.gameId ? "收起" : "详情" }}</span>
+                </td>
+              </tr>
+              <tr v-if="expandedId === game.gameId" class="detail-row">
+                <td colspan="7">
+                  <div class="detail">
+                    <div class="detail-augs">
+                      <span class="detail-label">海克斯</span>
+                      <span
+                        v-for="aid in game.augmentIds"
+                        :key="aid"
+                        class="aug-chip"
+                        :class="augTone(aid)"
+                      >
+                        {{ augName(aid) }}
+                      </span>
+                      <span v-if="!game.augmentIds.length" class="dim">这局没记录到海克斯</span>
+                    </div>
+                    <div class="detail-grid">
+                      <div class="explain why">
+                        <h4>为什么爽</h4>
+                        <ul>
+                          <li v-for="line in explainMap.get(game.gameId)?.why || []" :key="line">
+                            {{ line }}
+                          </li>
+                        </ul>
+                      </div>
+                      <div class="explain how">
+                        <h4>怎么胡的</h4>
+                        <ul>
+                          <li v-for="line in explainMap.get(game.gameId)?.how || []" :key="line">
+                            {{ line }}
+                          </li>
+                        </ul>
+                      </div>
+                      <div class="explain not">
+                        <h4>为什么不爽</h4>
+                        <ul>
+                          <li v-for="line in explainMap.get(game.gameId)?.whyNot || []" :key="line">
+                            {{ line }}
+                          </li>
+                        </ul>
+                      </div>
+                      <div class="explain weak">
+                        <h4>烂在哪</h4>
+                        <ul>
+                          <li v-for="line in explainMap.get(game.gameId)?.weak || []" :key="line">
+                            {{ line }}
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
+        <div class="sat-pager">
+          <button type="button" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
+          <span>{{ page }} / {{ totalPages }}</span>
+          <button type="button" :disabled="page >= totalPages" @click="goPage(page + 1)">
+            下一页
+          </button>
+        </div>
       </section>
 
       <section class="sat-board">
@@ -644,6 +796,200 @@ function rankScore(row: HeroFunRow) {
   text-overflow: ellipsis;
 }
 
+/* 统计范围选择 */
+.sat-sample {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid #e6ecf1;
+  border-radius: 6px;
+  background: #f8fafb;
+}
+
+.sat-sample-label {
+  color: #4a5f66;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sat-sample button {
+  border: 1px solid #dfe6ec;
+  border-radius: 999px;
+  background: #fff;
+  color: #6a7d83;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 11px;
+}
+
+.sat-sample button.active {
+  background: #2e7d6b;
+  border-color: #2e7d6b;
+  color: #fff;
+}
+
+.sat-sample button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.sat-sample em {
+  margin-left: auto;
+  color: #9aa9b0;
+  font-size: 11px;
+  font-style: normal;
+}
+
+/* 逐局明细：可展开 */
+.sat-games tbody tr {
+  cursor: pointer;
+}
+
+.sat-games tbody tr:hover td {
+  background: #f7fafb;
+}
+
+.sat-games tr.open td {
+  background: #f2f7f5;
+}
+
+.expand-hint {
+  display: block;
+  color: #9aa9b0;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+tr.detail-row td {
+  background: #f8fafb;
+  padding: 0 8px 10px;
+  white-space: normal;
+  cursor: default;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed #dbe4eb;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.detail-augs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.detail-label {
+  color: #7c8d94;
+  font-size: 11px;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.aug-chip {
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.aug-chip.gold {
+  background: #f6e7c4;
+  color: #8a6a20;
+}
+
+.aug-chip.prismatic {
+  background: #e7e2f6;
+  color: #59459b;
+}
+
+.aug-chip.silver {
+  background: #eef2f5;
+  color: #5e7480;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+
+.explain h4 {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.explain ul {
+  margin: 0;
+  padding-left: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.explain li {
+  color: #54686f;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.explain.why h4 {
+  color: #2e7d6b;
+}
+
+.explain.how h4 {
+  color: #8a6a20;
+}
+
+.explain.not h4 {
+  color: #a4761c;
+}
+
+.explain.weak h4 {
+  color: #a4544a;
+}
+
+.sat-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+  color: #6a7d83;
+  font-size: 12px;
+}
+
+.sat-pager button {
+  border: 1px solid #d8dee8;
+  border-radius: 999px;
+  background: #fff;
+  color: #4a5f66;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 14px;
+}
+
+.sat-pager button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+@media (max-width: 720px) {
+  .detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .combo-pill {
   display: inline-block;
   border-radius: 999px;
@@ -690,7 +1036,6 @@ function rankScore(row: HeroFunRow) {
   border-top: 1px solid #eef2f5;
   padding-top: 12px;
 }
-
 .sat-board-modes {
   display: flex;
   gap: 4px;

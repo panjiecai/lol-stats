@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   LoaderCircle,
+  Moon,
   Pause,
   Play,
   Plus,
@@ -24,9 +25,14 @@ import WxPushPanel from "./WxPushPanel.vue"
 /**
  * 多账号监控面板：同时盯住一批账号，谁打完一局就自动导出详情图（可选并发影刀微信推送）。
  *
- * 轮询策略：单条自循环调度，每 tick 只检查「最久没查过」的那一个账号，
+ * 轮询策略：单条自循环调度，每 tick 只检查「最该查」的那一个账号，
  * 所以 N 个账号天然错峰，不会在同一秒轰出一堆 SGP 请求；慢请求也不会拖住别人。
  * 导出走队列串行执行 —— 截图要独占剪贴板，不能并发。
+ *
+ * 自动上下线：最近一局就在 30 分钟内的账号算「活跃」，按调度节拍高频轮询；
+ * 其余账号休眠，只每 10 分钟扫一次，用来判断要不要重新上线。
+ * 这批账号经常一起开黑，所以另有两条去重：同一 gameId 只推一次，
+ * 命中新对局后全池静默 20 秒，避免队友陆续打完时把同一张图发好几遍。
  */
 
 const MONITOR_DEPTH = 20
@@ -34,6 +40,16 @@ const MONITOR_DEPTH = 20
 const MAX_IN_FLIGHT = 2
 /** 单个账号导出失败的队列内重试上限 */
 const MAX_QUEUE_ATTEMPTS = 3
+/** 休眠账号的巡检间隔：隔这么久扫一次，看要不要重新上线 */
+const POOL_IDLE_SWEEP_MS = 10 * 60 * 1000
+/** 最近一局在这么久之内就算活跃，进入高频轮询 */
+const ACTIVE_RECENCY_MS = 30 * 60 * 1000
+/** 两次推送之间的最小间隔：队友同局时避免连发好几张 */
+const PUSH_MIN_GAP_MS = 10_000
+/** 命中新对局后暂停全池轮询的静默期，省掉同局其他账号的无谓请求 */
+const QUIET_AFTER_HIT_MS = 20_000
+/** 已推送过的对局记忆时长，同局不同账号据此去重 */
+const PUSHED_GAME_TTL_MS = 60 * 60 * 1000
 
 const ACCOUNTS_KEY = "lol-stats.monitor.accounts"
 const SETTINGS_KEY = "lol-stats.monitor.settings"
@@ -48,6 +64,8 @@ type MonitorAccount = {
   enabled: boolean
   /** 命中新对局时是否自动导出并发微信 */
   autoExport: boolean
+  /** 系统维护：最近 30 分钟内有对局 → 高频轮询；否则休眠，每 10 分钟扫一次 */
+  active: boolean
   /** 已建立基线的最新对局；null = 还没建立（刚加进来时只记基线，不导出历史对局） */
   baselineGameId: number | null
   baselineCreation: number
@@ -61,7 +79,7 @@ type MonitorAccount = {
 }
 
 type MonitorSettings = {
-  /** 调度节拍：每这么久检查一个账号 */
+  /** 调度节拍：每这么久检查一个活跃账号 */
   tickMs: number
   /** 新账号加入时是否默认自动导出 */
   autoExportDefault: boolean
@@ -69,6 +87,8 @@ type MonitorSettings = {
   autoStart: boolean
   /** 发现新对局时播放提示音 */
   sound: boolean
+  /** 按最近对局时间自动切换高频/休眠 */
+  autoActive: boolean
 }
 
 type ExportJob = {
@@ -102,6 +122,7 @@ const DEFAULT_SETTINGS: MonitorSettings = {
   autoExportDefault: true,
   autoStart: false,
   sound: true,
+  autoActive: true,
 }
 
 function delay(ms: number) {
@@ -118,6 +139,7 @@ function readSettings(): MonitorSettings {
       autoExportDefault: parsed.autoExportDefault ?? DEFAULT_SETTINGS.autoExportDefault,
       autoStart: parsed.autoStart ?? DEFAULT_SETTINGS.autoStart,
       sound: parsed.sound ?? DEFAULT_SETTINGS.sound,
+      autoActive: parsed.autoActive ?? DEFAULT_SETTINGS.autoActive,
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -143,6 +165,7 @@ function createAccount(query: string, sgpServerId: string, autoExport: boolean):
     sgpServerId,
     enabled: true,
     autoExport,
+    active: true,
     baselineGameId: null,
     baselineCreation: 0,
     lastCheckedAt: 0,
@@ -168,6 +191,7 @@ function readAccounts(autoExportDefault: boolean): MonitorAccount[] {
           ...createAccount(query, item.sgpServerId || "TENCENT_HN1", item.autoExport ?? autoExportDefault),
           id: item.id || newId(),
           enabled: item.enabled ?? true,
+          active: item.active ?? true,
           baselineGameId: typeof item.baselineGameId === "number" ? item.baselineGameId : null,
           baselineCreation: typeof item.baselineCreation === "number" ? item.baselineCreation : 0,
           foundCount: typeof item.foundCount === "number" ? item.foundCount : 0,
@@ -193,8 +217,21 @@ let lastTickAt = 0
 const exportQueue: ExportJob[] = []
 let queueRunning = false
 let persistTimer = 0
+/** 已推过（或已入队）的 gameId → 时间戳，同局多账号靠它只发一次 */
+const recentPushedGames = new Map<number, number>()
+/** 上一次真正推送的时刻，用于 10 秒最小间隔 */
+let lastPushAt = 0
+/** 命中新对局后的静默期终点，期间不查任何账号 */
+let quietUntil = 0
 
 const enabledAccounts = computed(() => accounts.value.filter((account) => account.enabled))
+/** 当前走高频轮询的账号；关掉自动上下线时等同于全部 */
+const activeAccounts = computed(() =>
+  enabledAccounts.value.filter((account) => !settings.value.autoActive || account.active),
+)
+const dormantCount = computed(() =>
+  settings.value.autoActive ? enabledAccounts.value.filter((account) => !account.active).length : 0,
+)
 const totalFound = computed(() => accounts.value.reduce((sum, account) => sum + account.foundCount, 0))
 const busyText = computed(() => {
   if (exporting.value) return "正在导出截图"
@@ -210,9 +247,9 @@ const tickSeconds = computed({
   },
 })
 
-/** 账号全部检查一轮的大致耗时，用来给用户一个「每个账号多久查一次」的直觉 */
+/** 活跃账号全部检查一轮的大致耗时，用来给用户一个「每个账号多久查一次」的直觉 */
 const fullCycleText = computed(() => {
-  const count = enabledAccounts.value.length || 1
+  const count = activeAccounts.value.length || 1
   const seconds = (settings.value.tickMs * count) / 1000
   return seconds >= 60 ? `${(seconds / 60).toFixed(1)} 分钟` : `${seconds.toFixed(1)} 秒`
 })
@@ -227,6 +264,7 @@ function persistNow() {
         sgpServerId: account.sgpServerId,
         enabled: account.enabled,
         autoExport: account.autoExport,
+        active: account.active,
         baselineGameId: account.baselineGameId,
         baselineCreation: account.baselineCreation,
         foundCount: account.foundCount,
@@ -286,6 +324,13 @@ function onSoundToggle(event: Event) {
   }
 }
 
+/** 手动重新勾上「监控」时立刻拉回高频，不用等 10 分钟巡检 */
+function onToggleEnabled(account: MonitorAccount, event: Event) {
+  if (!(event.target as HTMLInputElement).checked) return
+  account.active = true
+  account.lastCheckedAt = 0
+}
+
 function startMonitoring() {
   if (monitoring.value) return
   if (!enabledAccounts.value.length) {
@@ -299,7 +344,9 @@ function startMonitoring() {
   notify({
     kind: "info",
     title: "监控已开启",
-    message: `共 ${enabledAccounts.value.length} 个账号，每个约 ${fullCycleText.value} 检查一次，发现新对局自动导出`,
+    message: settings.value.autoActive
+      ? `活跃 ${activeAccounts.value.length} 个账号，每账号约 ${fullCycleText.value} 检查一次；其余账号 10 分钟扫一次`
+      : `共 ${enabledAccounts.value.length} 个账号，每个约 ${fullCycleText.value} 检查一次，发现新对局自动导出`,
   })
   void tick()
 }
@@ -328,6 +375,28 @@ function schedule() {
   }, wait)
 }
 
+/** 该账号下一次该被检查的间隔：活跃按节拍，休眠按 10 分钟 */
+function intervalOf(account: MonitorAccount) {
+  if (!settings.value.autoActive) return settings.value.tickMs
+  return account.active ? settings.value.tickMs : POOL_IDLE_SWEEP_MS
+}
+
+/** 挑一个已经到期的账号里最久没查的；都没到期就返回 null，等下一拍 */
+function pickDue(list: MonitorAccount[]) {
+  const now = Date.now()
+  let best: MonitorAccount | null = null
+  let bestDue = Infinity
+  for (const item of list) {
+    if (item.status === "checking") continue
+    const due = (item.lastCheckedAt || 0) + intervalOf(item)
+    if (due <= now && due < bestDue) {
+      bestDue = due
+      best = item
+    }
+  }
+  return best
+}
+
 async function tick() {
   if (!monitoring.value) return
   lastTickAt = Date.now()
@@ -341,17 +410,32 @@ async function tick() {
     schedule()
     return
   }
+  // 刚命中一局：队友的对局几乎同时结束，静默一会儿再查，省掉一轮无谓请求
+  if (Date.now() < quietUntil) {
+    schedule()
+    return
+  }
 
-  // 挑「最久没检查」的账号，慢的那几个不会饿死别人
-  const target = list.reduce((oldest, item) =>
-    (item.lastCheckedAt || 0) < (oldest.lastCheckedAt || 0) ? item : oldest,
-  )
+  const target = pickDue(list)
+  if (!target) {
+    schedule()
+    return
+  }
 
   inFlight += 1
   void checkAccount(target).finally(() => {
     inFlight -= 1
   })
   schedule()
+}
+
+/** 记下这局已经有人推过，顺手清掉过期记录 */
+function rememberPushed(gameId: number) {
+  const now = Date.now()
+  for (const [id, at] of recentPushedGames) {
+    if (now - at > PUSHED_GAME_TTL_MS) recentPushedGames.delete(id)
+  }
+  recentPushedGames.set(gameId, now)
 }
 
 async function checkAccount(account: MonitorAccount) {
@@ -371,7 +455,14 @@ async function checkAccount(account: MonitorAccount) {
     const first = stats.recentGames?.[0]
     if (!first) {
       live.status = "ok"
+      // 一局都没有，自然不用高频盯着
+      if (settings.value.autoActive) live.active = false
       return
+    }
+
+    // 活跃判定：最近一局就在 30 分钟内，说明还在打，值得高频盯
+    if (settings.value.autoActive) {
+      live.active = Date.now() - Number(first.gameCreation || 0) < ACTIVE_RECENCY_MS
     }
 
     if (live.baselineGameId === null) {
@@ -392,9 +483,16 @@ async function checkAccount(account: MonitorAccount) {
     live.foundCount += 1
     live.lastFoundAt = Date.now()
     live.status = "new"
+
+    // 同一局只推一次：几个账号一起开黑时，gameId 是同一个
+    const lastPushed = recentPushedGames.get(first.gameId) || 0
+    if (lastPushed && Date.now() - lastPushed < PUSHED_GAME_TTL_MS) return
+
     if (settings.value.sound) playNewMatchChime()
 
     if (live.autoExport) {
+      rememberPushed(first.gameId)
+      quietUntil = Date.now() + QUIET_AFTER_HIT_MS
       enqueueExport({ accountId: live.id, label: live.label, game: first, summoner: stats.summoner, attempts: 0 })
     }
   } catch (error) {
@@ -419,6 +517,12 @@ async function waitExportIdle(timeoutMs = 40_000) {
   }
 }
 
+/** 两张图之间至少隔 10 秒，队友同局时不至于叮叮叮连着发 */
+async function waitPushGap() {
+  const remain = PUSH_MIN_GAP_MS - (Date.now() - lastPushAt)
+  if (remain > 0) await delay(remain)
+}
+
 async function drainQueue() {
   if (queueRunning) return
   queueRunning = true
@@ -432,6 +536,7 @@ async function drainQueue() {
       }
 
       await waitExportIdle()
+      await waitPushGap()
       const outcome = await exportMatch(
         { query: account.query, sgpServerId: account.sgpServerId, depth: MONITOR_DEPTH },
         { known: { game: job.game, summoner: job.summoner }, notify },
@@ -453,6 +558,7 @@ async function drainQueue() {
         continue
       }
 
+      lastPushAt = Date.now()
       exportQueue.shift()
       // 微信推送是后台发送，剪贴板里没有这张图，别再唤起影刀
       const rpaText = outcome.channel === "clipboard" ? await dispatchRpaNotify(notify) : ""
@@ -495,10 +601,11 @@ async function exportOne(account: MonitorAccount) {
 }
 
 function statusMeta(account: MonitorAccount) {
-  if (!account.enabled) return { tone: "off", text: "已暂停", icon: Pause }
+  if (!account.enabled) return { tone: "off", text: "未监控", icon: Pause }
   if (account.status === "checking") return { tone: "checking", text: "检查中", icon: LoaderCircle }
   if (account.status === "error") return { tone: "error", text: "查询出错", icon: AlertTriangle }
   if (account.status === "new") return { tone: "new", text: "发现新对局", icon: Zap }
+  if (settings.value.autoActive && !account.active) return { tone: "dormant", text: "休眠中", icon: Moon }
   if (!account.baselineGameId) return { tone: "idle", text: "等待建立基线", icon: RadioTower }
   return { tone: "ok", text: "监控中", icon: CheckCircle2 }
 }
@@ -585,17 +692,25 @@ onBeforeUnmount(() => {
         <strong>{{ enabledAccounts.length }} / {{ accounts.length }}</strong>
       </div>
       <div class="stat">
+        <span>活跃 / 休眠</span>
+        <strong>{{ activeAccounts.length }} / {{ dormantCount }}</strong>
+      </div>
+      <div class="stat">
         <span>累计发现</span>
         <strong>{{ totalFound }} 场</strong>
       </div>
       <div class="stat">
-        <span>单账号间隔</span>
+        <span>活跃账号间隔</span>
         <strong>约 {{ fullCycleText }}</strong>
       </div>
       <label class="stat-control">
         <span>调度节拍</span>
         <input v-model.number="tickSeconds" type="number" min="0.4" max="10" step="0.1" />
         <em>秒 / 次</em>
+      </label>
+      <label class="stat-toggle" title="最近 30 分钟没对局的账号降到 10 分钟扫一次，重新开打会自动回到高频">
+        <input v-model="settings.autoActive" type="checkbox" />
+        <span>自动上下线</span>
       </label>
       <label class="stat-toggle">
         <input v-model="settings.autoExportDefault" type="checkbox" />
@@ -630,7 +745,8 @@ onBeforeUnmount(() => {
 
     <p class="hint">
       区服必须和账号实际所在大区一致，选错会静默返回空战绩；每添加一个账号，第一次检查只记录基线，
-      之后打完的新对局才会触发导出。导出和微信推送沿用「轮询新战绩」那套流程，多个账号命中时按顺序逐个截图。
+      之后打完的新对局才会触发导出。「自动上下线」开启时，最近 30 分钟没对局的账号降到 10 分钟扫一次，
+      重新开打会自动回到高频；几个账号同在一局只会推一张图，两张图之间至少隔 10 秒。
     </p>
 
     <WxPushPanel />
@@ -674,7 +790,7 @@ onBeforeUnmount(() => {
 
         <div class="cell-actions">
           <label class="mini-toggle" :title="'是否参与轮询'">
-            <input v-model="account.enabled" type="checkbox" />
+            <input v-model="account.enabled" type="checkbox" @change="onToggleEnabled(account, $event)" />
             <span>监控</span>
           </label>
           <label class="mini-toggle" :title="'命中新对局时是否自动导出并推送到微信'">
@@ -944,6 +1060,11 @@ onBeforeUnmount(() => {
   opacity: 0.62;
 }
 
+.account-row.tone-dormant {
+  border-left-color: #b8c4c1;
+  background: #fbfcfc;
+}
+
 .cell-account {
   display: flex;
   flex-direction: column;
@@ -1001,6 +1122,11 @@ onBeforeUnmount(() => {
 .tone-checking .status-chip {
   color: #1c5a70;
   background: #dcf0f8;
+}
+
+.tone-dormant .status-chip {
+  color: #5f7772;
+  background: #eef1f0;
 }
 
 .error-text {

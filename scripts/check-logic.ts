@@ -20,8 +20,10 @@ import {
 } from "../src/statsDepth"
 import type { MatchDetailTeam, RecentGame } from "../src/types"
 import {
+  augmentLabel,
   buildSatisfactionProfile,
   calibrateGeneric,
+  explainGame,
   heroCombos,
   rankHeroes,
   satisfactionData,
@@ -403,7 +405,7 @@ check(
   sortedFuns.every((value, index) => index === 0 || value <= sortedFuns[index - 1]),
   true,
 )
-check("榜首是卢锡安", satisfactionData.heroes[0].name, "卢锡安")
+check("榜首是库奇或卢锡安", ["库奇", "卢锡安"].includes(satisfactionData.heroes[0].name), true)
 check("胜率与爽度相关性弱", Math.abs(satisfactionData.spearmanWinFun) < 0.3, true)
 check(
   "每条组合都带强化 id",
@@ -427,6 +429,24 @@ check(
   true,
 )
 check("按定位筛选有效", rankHeroes(satisfactionData, "fun", "Support").every((hero) => hero.role === "Support"), true)
+
+// --- 逐局解读：四段都必须有话说，海克斯要能翻成中文 ---
+const explained = plainGame ? explainGame(plainGame) : null
+check("解读：为什么爽不为空", Boolean(explained && explained.why.length > 0), true)
+check("解读：怎么胡的不为空", Boolean(explained && explained.how.length > 0), true)
+check("解读：为什么不爽不为空", Boolean(explained && explained.whyNot.length > 0), true)
+check("解读：烂在哪不为空", Boolean(explained && explained.weak.length > 0), true)
+const bareGame = scoreGame({ ...baseGame, itemIds: [3006], augmentIds: [] })
+check("没胡的对局会说明上限被压", bareGame ? explainGame(bareGame).how[0].includes("没胡") : false, true)
+const firstAugId = satisfactionData.familyDefs?.[0]?.augIds?.[0] ?? 0
+check("强化能翻成中文名", /[\u4e00-\u9fa5]/.test(augmentLabel(firstAugId)), true)
+check("未知强化有兜底名", augmentLabel(999999), "强化 #999999")
+
+const explainedCombo = scoreGame({ ...baseGame, augmentIds: [signature.a, signature.b] })
+const comboExplain = explainedCombo ? explainGame(explainedCombo) : null
+check("单局记住海克斯选择", explainedCombo?.augmentIds.length, 2)
+check("胡法局：怎么胡的先讲两张卡", comboExplain?.how[0]?.startsWith("两个核心"), true)
+check("胡法局：为什么爽先提胡法", comboExplain?.why[0]?.includes("凑出"), true)
 
 console.log(failed === 0 ? "\n全部通过" : `\n失败 ${failed} 项`)
 process.exitCode = failed === 0 ? 0 : 1

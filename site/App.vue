@@ -52,18 +52,26 @@ const statusText = computed(() => {
 async function connect(base = apiBase.value) {
   status.value = "checking"
   errorText.value = ""
-  try {
-    health.value = await localApi.health(base)
-    status.value = "online"
-    const normalized = normalizeBase(base)
-    if (normalized !== apiBase.value) {
-      apiBase.value = normalized
-      rememberApiBase(normalized)
+  // 中继刚重启/刚换版本时会有一两秒的抖动，自动再试一次，别让人手动刷新。
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      health.value = await localApi.health(base)
+      status.value = "online"
+      const normalized = normalizeBase(base)
+      if (normalized !== apiBase.value) {
+        apiBase.value = normalized
+        rememberApiBase(normalized)
+      }
+      return
+    } catch (error) {
+      if (attempt === 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1200))
+        continue
+      }
+      health.value = null
+      status.value = "offline"
+      errorText.value = describeError(error)
     }
-  } catch (error) {
-    health.value = null
-    status.value = "offline"
-    errorText.value = describeError(error)
   }
 }
 
@@ -160,9 +168,9 @@ watch(tab, (value) => {
         </div>
         <p class="settings-hint">
           <template v-if="isLoopback">
-            默认连的是<b>你自己这台电脑</b>上的 lol-stats。应用启动时顺带拉了一条 Cloudflare 隧道，
-            把同一批接口映射成公网 https 地址，别人用上面这条带 <code>?api=</code> 的链接就能查你机器里的数据。
-            <template v-if="!health?.share">隧道还在启动，通常 3–8 秒。</template>
+            默认连的是<b>你自己这台电脑</b>上的 lol-stats。应用会主动连到固定域名的中继，
+            别人打开上面这条分享链接，请求就会转回你这台机器——不用隧道，链接也不会变。
+            <template v-if="!health?.relay">反向通道还在连，通常 3–5 秒。</template>
           </template>
           <template v-else>
             正在使用远程地址 <code>{{ apiBase }}</code>，数据来自对方机器上运行的 lol-stats。
