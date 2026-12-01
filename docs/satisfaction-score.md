@@ -588,9 +588,14 @@ export function rankHeroes(dataset, mode, role?): HeroFunRow[]
 | 区块 | 数据来源 | 谁能用 |
 | --- | --- | --- |
 | 英雄爽度榜 | 打包进 JS 的 `satisfaction-data.json` | 任何人，不需要装任何东西 |
-| 我的爽感 | 访问者本机的 `127.0.0.1:17890` | 装了 lol-stats 并点了一次“允许”的人 |
+| 我的爽感 · 实时 | `?api=` 指向的隧道（机主那台机器） | 机主开着应用，链接里带隧道地址 |
+| 我的爽感 · 快照 | 打包进 JS 的 `owner.json` | 任何人，打开即可看到机主截至导出时间的数据 |
 
 发布地址：`https://league-fun-rank.app.workbuddy.host/?sharecode=OM76PWU2EG`
+
+**为什么要有快照**：隧道地址每次启动都变，普通链接不可能自动指向机主；
+默认的 `127.0.0.1` 又是访问者自己。快照让「打开链接就能看到机主的数据」这一条成立，
+实时只是加分项。两条路径都走同一个 `buildSatisfactionProfile`，口径一致。
 
 ### 12.2 本地只读 API
 
@@ -598,11 +603,13 @@ export function rankHeroes(dataset, mode, role?): HeroFunRow[]
 
 | 接口 | 返回 |
 | --- | --- |
-| `GET /api/health` | `{ ok, version, players, matches, playerGames }` |
+| `GET /api/health` | `{ ok, version, players, matches, playerGames, tunnel, share }` |
 | `GET /api/players?limit=40` | `{ total, self, players[{ puuid, name, games, lastPlayed, isSelf }] }` |
 | `GET /api/recent?puuid=&limit=50&queue=2400` | `{ name, returned, skipped, games: RecentGame[] }` |
+| `GET /share` | 302 到 `站点?sharecode=…&api=<当前隧道>` |
 
 约束：只读打开 SQLite、只绑 `127.0.0.1`、单次最多 200 局、`LOL_STATS_API=0` 可关。
+隧道由应用在接口就绪后自动拉起 `cloudflared`，`LOL_STATS_TUNNEL=0` 可关。
 
 “本机主号”的判定不看 `stats_cache` 最新一条（那常常是刚查过的别人），而取
 `player_match_index` 里对局数最多的 puuid。

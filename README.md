@@ -304,8 +304,21 @@ cargo test --manifest-path .\src-tauri\Cargo.toml
 
 ```bash
 npm run dev:site     # 本地预览（http://localhost:1430）
+npm run export:owner # 从本机接口导出机主快照到 site/assets/owner.json
 npm run build:site   # 产出 site-dist/，拿去托管即可
 ```
+
+「我的爽感」有两层数据源，按优先级：
+
+| 情况 | 页面显示 |
+| --- | --- |
+| 链接带 `?api=<隧道地址>` 且连得上 | 机主的**实时**数据 |
+| 连不上，但打包了机主快照 | 机主的**快照**（顶部黄色条写明截至时间） |
+| 两者都没有 | 引导页：装了客户端的人可以连自己的电脑 |
+
+快照的意义是**别人打开链接不用装客户端**就能看到你的爽感；它由
+`npm run export:owner` 生成（需先启动应用），只保留 `satisfaction.ts` 会读的字段，
+队友名单、预组队记录都不导出。想更新就重跑一次再 `build:site`。
 
 应用启动时会在 `127.0.0.1:17890` 起一个**只读** HTTP 服务：
 

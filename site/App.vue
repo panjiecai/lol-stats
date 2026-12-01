@@ -12,6 +12,7 @@ import {
   type LocalHealth,
 } from "./api"
 import { satisfactionData } from "../src/satisfaction"
+import { ownerSnapshot } from "./ownerSnapshot"
 
 type Tab = "rank" | "mine"
 type Status = "idle" | "checking" | "online" | "offline"
@@ -42,6 +43,8 @@ const needsGesture = computed(() => window.location.protocol === "https:" && isL
 const statusText = computed(() => {
   if (status.value === "checking") return "连接中"
   if (status.value === "online") return isLoopback.value ? "已连接本机" : "已连接远端"
+  // 没连上但页面里有打包好的机主快照 —— 别人打开就是这样，别写成“未连接”。
+  if (ownerSnapshot.games.length) return "只读快照"
   if (status.value === "offline") return "未连接"
   return "待连接"
 })

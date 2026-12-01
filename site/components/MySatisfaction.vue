@@ -10,6 +10,7 @@ import {
 } from "../../src/satisfaction"
 import { describeError, localApi, type LocalHealth, type LocalPlayer } from "../api"
 import { avatarStyle } from "../championArt"
+import { ownerSnapshot } from "../ownerSnapshot"
 
 const props = defineProps<{
   apiBase: string
@@ -29,6 +30,8 @@ const loadingGames = ref(false)
 const gamesError = ref("")
 const lastLoaded = ref("")
 const rawCount = ref(0)
+/** live = 连上了某台机器的接口；snapshot = 打包进页面的机主快照；empty = 什么也没有。 */
+const source = ref<"live" | "snapshot" | "empty">("empty")
 
 const heroOf = (id: number) => satisfactionData.heroes.find((hero) => hero.id === id)
 const heroName = (id: number) => heroOf(id)?.name ?? `英雄 ${id}`
@@ -36,6 +39,28 @@ const heroName = (id: number) => heroOf(id)?.name ?? `英雄 ${id}`
 const online = computed(() => props.status === "online")
 /** 连的是别人电脑上的 lol-stats（隧道地址），而不是本机回环。 */
 const remote = computed(() => !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(props.apiBase))
+
+const snapshotLabel = computed(() => {
+  if (!ownerSnapshot.capturedAt) return ""
+  const date = new Date(ownerSnapshot.capturedAt)
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+})
+
+/** 连不上任何一台机器时退回机主快照，别人打开链接也不至于看到空白。 */
+function useSnapshot() {
+  if (!ownerSnapshot.games.length) {
+    source.value = "empty"
+    return
+  }
+  rawCount.value = ownerSnapshot.games.length
+  profile.value = buildSatisfactionProfile(ownerSnapshot.games, {
+    limit: 50,
+    championNameOf: heroName,
+  })
+  lastLoaded.value = snapshotLabel.value
+  source.value = "snapshot"
+}
 
 const ring = computed(() => {
   const radius = 52
@@ -126,7 +151,12 @@ function refresh() {
 watch(
   () => props.status,
   (status) => {
-    if (status === "online") void loadPlayers()
+    if (status === "online") {
+      source.value = "live"
+      void loadPlayers()
+    } else if (source.value !== "live") {
+      useSnapshot()
+    }
   },
   { immediate: true },
 )
@@ -145,7 +175,7 @@ function comboOf(game: GameSatisfaction) {
 <template>
   <div class="mine-page">
     <!-- 未连接 -->
-    <section v-if="!online" class="connect card">
+    <section v-if="!online && source === 'empty'" class="connect card">
       <div class="connect-icon">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
           <path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8ZM12 17.2V21" />
@@ -198,9 +228,20 @@ function comboOf(game: GameSatisfaction) {
     </section>
 
     <template v-else>
+      <div v-if="source === 'snapshot'" class="snapbar">
+        <span class="snap-badge">快照</span>
+        <span class="snap-text">
+          这是 <b>{{ ownerSnapshot.name }}</b> 最近 50 局的成绩，截至 {{ snapshotLabel }}。
+          机主这会儿没在线，所以不是实时数据。
+        </span>
+        <button class="btn ghost" @click="emit('reconnect')">连我自己的电脑</button>
+        <span v-if="errorText" class="snap-err">连接失败：{{ errorText }}（先看快照）</span>
+      </div>
+
       <div class="bar">
         <div class="who">
           <select
+            v-if="source === 'live'"
             :value="selected"
             :disabled="loadingPlayers"
             @change="selectPlayer(($event.target as HTMLSelectElement).value)"
@@ -209,12 +250,16 @@ function comboOf(game: GameSatisfaction) {
               {{ player.name }} · 缓存 {{ player.games }} 局{{ player.isSelf ? ' · 本机主号' : '' }}
             </option>
           </select>
+          <span v-else class="who-name">{{ ownerSnapshot.name }}</span>
           <span class="who-note">
-            {{ players.length }} 位缓存玩家
-            <template v-if="lastLoaded"> · 更新于 {{ lastLoaded }}</template>
+            <template v-if="source === 'live'">
+              {{ players.length }} 位缓存玩家
+              <template v-if="lastLoaded"> · 更新于 {{ lastLoaded }}</template>
+            </template>
+            <template v-else>{{ rawCount }} 局 · 导出 {{ snapshotLabel }}</template>
           </span>
         </div>
-        <button class="btn ghost" :disabled="loadingGames" @click="refresh">
+        <button v-if="source === 'live'" class="btn ghost" :disabled="loadingGames" @click="refresh">
           {{ loadingGames ? '读取中…' : '刷新' }}
         </button>
       </div>
@@ -524,6 +569,52 @@ function comboOf(game: GameSatisfaction) {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.snapbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(176, 132, 38, 0.28);
+  background: linear-gradient(180deg, rgba(253, 246, 227, 0.95), rgba(250, 240, 218, 0.8));
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #6b5423;
+}
+
+.snap-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #b08426;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.snap-text {
+  flex: 1 1 320px;
+}
+
+.snapbar .btn {
+  margin-left: auto;
+}
+
+.snap-err {
+  flex: 1 1 100%;
+  color: #92501a;
+  font-size: 11.5px;
+}
+
+.who-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .who {
