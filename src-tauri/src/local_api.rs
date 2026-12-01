@@ -1,7 +1,9 @@
-//! 本地只读 HTTP API —— 给外部网页（含已发布的在线站点）提供本机缓存数据。
+//! 本地 HTTP API —— 给外部网页（含已发布的在线站点）提供本机缓存数据。
 //!
 //! 设计约束：
-//! - **只读**：只以 `SQLITE_OPEN_READ_ONLY` 打开缓存库，任何写操作都不做。
+//! - **读缓存只读**：`/api/*` 里的查询接口一律以 `SQLITE_OPEN_READ_ONLY` 打开缓存库。
+//!   唯一会写库的是 `/api/lookup`：它借用本机客户端去 SGP 拉别人的战绩，顺手落进缓存，
+//!   这样同一个号第二次查就是秒回。
 //! - **仅回环**：监听 127.0.0.1，不做端口映射、不接受外部地址。
 //! - **零新依赖**：手写 HTTP/1.1，只处理 GET / OPTIONS，一个连接一个请求。
 //!
@@ -26,7 +28,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
-use crate::services::models::Game;
+use crate::services::models::{Game, SummonerInfo};
 use crate::services::stats;
 
 pub const PORT: u16 = 17890;
@@ -42,6 +44,9 @@ const SITE_SHARE_CODE: &str = "OM76PWU2EG";
 static TUNNEL_URL: Mutex<Option<String>> = Mutex::new(None);
 static TUNNEL_CHILD: Mutex<Option<Child>> = Mutex::new(None);
 static TUNNEL_STARTING: OnceLock<()> = OnceLock::new();
+/// 查任意玩家要借用本机客户端打 SGP，同一时刻只放一个，免得多个访客把它打满。
+static LOOKUP_LOCK: Mutex<()> = Mutex::new(());
+static LOOKUP_LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 fn tunnel_url() -> Option<String> {
     TUNNEL_URL.lock().ok().and_then(|guard| guard.clone())
@@ -188,7 +193,8 @@ pub fn start() {
 
 fn handle(mut stream: TcpStream) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+    // /api/lookup 要等 SGP 拉完一批对局，写超时留足。
+    stream.set_write_timeout(Some(Duration::from_secs(180)))?;
 
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
@@ -253,6 +259,7 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
         "/api/health" => health_payload(),
         "/api/players" => players_payload(parse_usize(&params, "limit", 40)),
         "/api/recent" => recent_payload(&params),
+        "/api/lookup" => lookup_payload(&params),
         _ => {
             return respond_json(
                 &mut stream,
@@ -261,7 +268,7 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
                 &json!({
                     "ok": false,
                     "error": "未知接口",
-                    "endpoints": ["/api/health", "/api/players", "/api/recent", "/share"]
+                    "endpoints": ["/api/health", "/api/players", "/api/recent", "/api/lookup", "/share"]
                 }),
             )
         }
@@ -602,4 +609,130 @@ fn recent_game_for(game: &Game, puuid: &str) -> Option<crate::services::models::
             .eq_ignore_ascii_case(puuid)
     })?;
     Some(stats::participant_to_recent_game(game, participant))
+}
+
+/// 网页真正会读的字段。同局队友名单、预组队记录一律不返回。
+const GAME_FIELDS: &[&str] = &[
+    "championId",
+    "win",
+    "kills",
+    "deaths",
+    "assists",
+    "damageToChampions",
+    "teamDamageToChampions",
+    "damageSelfMitigated",
+    "teamDamageSelfMitigated",
+    "totalDamageTaken",
+    "teamTotalDamageTaken",
+    "totalHeal",
+    "teamTotalHeal",
+    "goldEarned",
+    "teamGoldEarned",
+    "gameKills",
+    "teamKills",
+    "teamDeaths",
+    "enemyChampionImmobilizations",
+    "teamEnemyChampionImmobilizations",
+    "gameDuration",
+    "gameCreation",
+    "gameId",
+    "queueId",
+    "augmentIds",
+    "itemIds",
+];
+
+/// 查任意玩家：借用本机已登录的客户端解析 Riot ID，再从 SGP 拉最近若干局。
+///
+/// 这是访客「查自己账号」的唯一入口 —— 他不需要装客户端，只要机主这台机器开着游戏。
+/// 拉到的对局会写进本机缓存，所以同一个号第二次查会命中缓存、秒回。
+fn lookup_payload(params: &HashMap<String, String>) -> Result<Value, String> {
+    let query = params
+        .get("query")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "缺少 query 参数，例如 ?query=名字%23TAG".to_string())?;
+    if query.chars().count() > 64 {
+        return Err("搜索内容太长".to_string());
+    }
+    let depth = parse_usize(params, "depth", 40).clamp(10, 120);
+
+    // 串行 + 最小间隔：多人同时点，也不会把机主的客户端和 SGP 一起打满。
+    let _guard = LOOKUP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    if let Ok(mut last) = LOOKUP_LAST.lock() {
+        if let Some(previous) = *last {
+            if previous.elapsed() < Duration::from_millis(1500) {
+                return Err("查得太快了，隔两秒再试".to_string());
+            }
+        }
+        *last = Some(std::time::Instant::now());
+    }
+
+    // 先精确检索候选：LCU 的 alias 接口对中文名会返回模糊结果，直接交给
+    // resolve_summoner 会查错人，所以这里拿过滤后的候选再按 puuid 查。
+    let candidates = tauri::async_runtime::block_on(
+        crate::commands::search_summoner_candidates(query.clone(), Some("ALL".to_string())),
+    )?;
+    let candidate = candidates.into_iter().next().ok_or_else(|| {
+        format!("没找到「{query}」。格式要写成 名字#TAG，跨区玩家也支持，但名字必须完全一致。")
+    })?;
+
+    let response = {
+        let clients = crate::commands::create_clients().map_err(|error| error.to_string())?;
+        let summoner = SummonerInfo {
+            display_name: candidate.game_name.clone(),
+            game_name: candidate.game_name.clone(),
+            tag_line: candidate.tag_line.clone(),
+            puuid: candidate.puuid.clone(),
+            profile_icon_id: candidate.profile_icon_id,
+            summoner_level: candidate.summoner_level,
+            privacy: candidate.privacy.clone(),
+            ..Default::default()
+        };
+        tauri::async_runtime::block_on(stats::load_player_stats_with_progress(
+            &clients.lcu,
+            Some(&clients.auth),
+            Some(candidate.sgp_server_id.as_str()),
+            summoner,
+            depth,
+            // 强制刷新：跳过一次整包缓存，让增量拉取把完整的召唤师资料写回库里，
+            // 否则之前用 puuid 查出来的空名字会一直留在 stats_cache 里。
+            true,
+            true,
+            |_, _| true,
+        ))
+        .map_err(|error| error.to_string())?
+    };
+
+    let summoner = &response.summoner;
+    let name = summoner.riot_id();
+    let mut games = Vec::with_capacity(response.recent_games.len());
+    for game in &response.recent_games {
+        let mut value =
+            serde_json::to_value(game).map_err(|error| format!("序列化对局失败：{error}"))?;
+        if let Value::Object(map) = &mut value {
+            map.retain(|key, _| GAME_FIELDS.contains(&key.as_str()));
+        }
+        games.push(value);
+    }
+
+    let aram = response
+        .recent_games
+        .iter()
+        .filter(|game| game.queue_id == 2400)
+        .count();
+
+    Ok(json!({
+        "ok": true,
+        "query": query,
+        "puuid": summoner.puuid,
+        "name": name,
+        "profileIconId": summoner.profile_icon_id,
+        "summonerLevel": summoner.summoner_level,
+        "privacy": summoner.privacy,
+        "depthRequested": response.depth_requested,
+        "depthLoaded": response.depth_loaded,
+        "total": games.len(),
+        "aram": aram,
+        "games": games,
+    }))
 }

@@ -127,10 +127,10 @@ struct UpdateManifest {
     changelog: Option<String>,
 }
 
-struct Clients {
-    auth: ClientAuth,
-    lcu: LcuClient,
-    riot: Option<RiotClient>,
+pub(crate) struct Clients {
+    pub(crate) auth: ClientAuth,
+    pub(crate) lcu: LcuClient,
+    pub(crate) riot: Option<RiotClient>,
 }
 
 fn app_error(error: AppError) -> String {
@@ -1043,7 +1043,7 @@ fn normalize_release_notes(notes: Option<Vec<String>>, changelog: Option<String>
         .collect()
 }
 
-fn create_clients() -> AppResult<Clients> {
+pub(crate) fn create_clients() -> AppResult<Clients> {
     let auth = discover_primary_client()?;
     let lcu = LcuClient::new(&auth)?;
     let riot = RiotClient::new(&auth)?;

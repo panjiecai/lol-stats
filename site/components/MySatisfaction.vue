@@ -30,6 +30,11 @@ const loadingGames = ref(false)
 const gamesError = ref("")
 const lastLoaded = ref("")
 const rawCount = ref(0)
+/** 搜索框与「借用机主客户端查别人」的状态。 */
+const lookupQuery = ref("")
+const lookingUp = ref(false)
+const lookupHint = ref("")
+const lookupTarget = ref("")
 /** live = 连上了某台机器的接口；snapshot = 打包进页面的机主快照；empty = 什么也没有。 */
 const source = ref<"live" | "snapshot" | "empty">("empty")
 
@@ -124,6 +129,8 @@ async function loadPlayers() {
 
 async function selectPlayer(puuid: string) {
   selected.value = puuid
+  lookupTarget.value = ""
+  lookupHint.value = ""
   if (!puuid) return
   loadingGames.value = true
   gamesError.value = ""
@@ -143,8 +150,68 @@ async function selectPlayer(puuid: string) {
   }
 }
 
+/** 后端错误里最常见的是「机主没开客户端」，翻成人话。 */
+function lookupErrorText(raw: string) {
+  if (/Riot Client|客户端未连接|RiotClient/i.test(raw)) {
+    return "机主这会儿没打开英雄联盟客户端，查不了别人的号。让他打开客户端后再试。"
+  }
+  if (/PlayerNotFound|不存在|没找到|没有找到|not found/i.test(raw)) {
+    return raw
+  }
+  if (/超时/.test(raw)) {
+    return "拉取超时了。首次查一个号要从 SGP 拉几十局，网络慢时容易失败，重试一次通常就好。"
+  }
+  return raw
+}
+
+/** 访客输入 Riot ID，由机主的客户端去查，再用同一套算法评分。 */
+async function lookup(raw?: string) {
+  const query = (raw ?? lookupQuery.value).trim()
+  if (!query || !online.value || lookingUp.value) return
+  lookingUp.value = true
+  gamesError.value = ""
+  lookupHint.value = ""
+  try {
+    const data = await localApi.lookup(props.apiBase, query)
+    if (!data.games.length) {
+      gamesError.value = `查到了 ${data.name}，但一局都没拿到。可能是战绩隐私关闭，或者这个号确实很久没打了。`
+      return
+    }
+    if (!players.value.some((player) => player.puuid === data.puuid)) {
+      players.value = [
+        {
+          puuid: data.puuid,
+          name: data.name,
+          games: data.aram,
+          lastPlayed: Date.now(),
+          isSelf: false,
+        },
+        ...players.value,
+      ]
+    }
+    selected.value = data.puuid
+    lookupTarget.value = data.name
+    rawCount.value = data.games.length
+    profile.value = buildSatisfactionProfile(data.games, {
+      limit: 50,
+      championNameOf: heroName,
+    })
+    lastLoaded.value = new Date().toLocaleTimeString("zh-CN", { hour12: false })
+    lookupQuery.value = ""
+    const counted = profile.value.games.length
+    lookupHint.value = counted
+      ? `已查到 ${data.name}：拉到 ${data.games.length} 局，其中 ${counted} 局海克斯大乱斗计入爽感。`
+      : `查到了 ${data.name}，但最近 ${data.games.length} 局里没有海克斯大乱斗 —— 这套评分只算大乱斗。`
+  } catch (error) {
+    gamesError.value = lookupErrorText(describeError(error))
+  } finally {
+    lookingUp.value = false
+  }
+}
+
 function refresh() {
-  if (selected.value) void selectPlayer(selected.value)
+  if (lookupTarget.value) void lookup(lookupTarget.value)
+  else if (selected.value) void selectPlayer(selected.value)
   else void loadPlayers()
 }
 
@@ -232,7 +299,8 @@ function comboOf(game: GameSatisfaction) {
         <span class="snap-badge">快照</span>
         <span class="snap-text">
           这是 <b>{{ ownerSnapshot.name }}</b> 最近 50 局的成绩，截至 {{ snapshotLabel }}。
-          机主这会儿没在线，所以不是实时数据。
+          机主这会儿没在线，所以不是实时数据。想查你自己的号，需要机主把应用里
+          <code>/share</code> 那条在线链接发给你。
         </span>
         <button class="btn ghost" @click="emit('reconnect')">连我自己的电脑</button>
         <span v-if="errorText" class="snap-err">连接失败：{{ errorText }}（先看快照）</span>
@@ -263,6 +331,30 @@ function comboOf(game: GameSatisfaction) {
           {{ loadingGames ? '读取中…' : '刷新' }}
         </button>
       </div>
+
+      <form v-if="source === 'live'" class="lookup" @submit.prevent="lookup()">
+        <label class="lookup-label" for="lookup-input">查别人的号</label>
+        <input
+          id="lookup-input"
+          v-model="lookupQuery"
+          type="search"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="名字#TAG"
+          :disabled="lookingUp"
+        />
+        <button class="btn primary" type="submit" :disabled="lookingUp || !lookupQuery.trim()">
+          {{ lookingUp ? '查询中…' : '查这个号' }}
+        </button>
+        <span class="lookup-note">
+          {{
+            lookingUp
+              ? '正借用机主的客户端拉对局，通常 5–20 秒'
+              : '由机主的客户端实时去查，你自己不用装客户端'
+          }}
+        </span>
+      </form>
+      <p v-if="lookupHint" class="lookup-hint">{{ lookupHint }}</p>
 
       <p v-if="gamesError" class="err">{{ gamesError }}</p>
 
@@ -309,7 +401,7 @@ function comboOf(game: GameSatisfaction) {
                 <b class="mono">{{ Math.max(1, 100 - Math.round(profile.percentile)) }}%</b>
               </div>
               <div>
-                <span>近 50 局胜率</span>
+                <span>近 {{ profile.games.length }} 局胜率</span>
                 <b class="mono">{{ pct(profile.winRate) }}</b>
               </div>
               <div>
@@ -344,7 +436,8 @@ function comboOf(game: GameSatisfaction) {
             </div>
           </div>
           <p class="dim-note">
-            「胡法」这一项低是正常的 —— 50 局里能凑出英雄专属组合的机会本来就不多，但它决定了单局的上限。
+            「胡法」这一项低是正常的 —— {{ profile.games.length }} 局里能凑出英雄专属组合的机会本来就不多，
+            但它决定了单局的上限。
           </p>
         </section>
 
@@ -368,7 +461,7 @@ function comboOf(game: GameSatisfaction) {
         </section>
 
         <section class="games card">
-          <h3>最近 10 局明细</h3>
+          <h3>最近 {{ recentRows.length }} 局明细</h3>
           <div class="table-wrap">
             <table>
               <thead>
@@ -407,7 +500,12 @@ function comboOf(game: GameSatisfaction) {
             </table>
           </div>
           <p class="games-note">
-            从本机缓存读取 {{ rawCount }} 局海克斯大乱斗，按时间取最近 50 局参与计算。
+            <template v-if="lookupTarget">
+              这是 {{ lookupTarget }} 的数据：借用机主客户端实时拉到 {{ rawCount }} 局，按时间取最近 50 局参与计算。
+            </template>
+            <template v-else>
+              从本机缓存读取 {{ rawCount }} 局海克斯大乱斗，按时间取最近 50 局参与计算。
+            </template>
           </p>
         </section>
 
@@ -644,6 +742,61 @@ function comboOf(game: GameSatisfaction) {
 
 .bar .btn {
   margin-left: auto;
+}
+
+/* 查任何人的号 */
+.lookup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.lookup-label {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.lookup input {
+  flex: 1 1 170px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.lookup input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(46, 125, 107, 0.13);
+}
+
+.lookup .btn {
+  flex: none;
+}
+
+.lookup-note {
+  flex: 1 1 210px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.lookup-hint {
+  margin: 8px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--accent-deep);
 }
 
 .err {

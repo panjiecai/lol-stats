@@ -579,7 +579,7 @@ export function rankHeroes(dataset, mode, role?): HeroFunRow[]
 
 ---
 
-## 12. 公开网页与本地只读 API（已上线）
+## 12. 公开网页与本地 API（已上线）
 
 ### 12.1 形态
 
@@ -587,9 +587,10 @@ export function rankHeroes(dataset, mode, role?): HeroFunRow[]
 
 | 区块 | 数据来源 | 谁能用 |
 | --- | --- | --- |
-| 英雄爽度榜 | 打包进 JS 的 `satisfaction-data.json` | 任何人，不需要装任何东西 |
+| 英雄爽度榜 | 打包进 JS 的 `satisfactionData` | 任何人，不需要装任何东西 |
 | 我的爽感 · 实时 | `?api=` 指向的隧道（机主那台机器） | 机主开着应用，链接里带隧道地址 |
 | 我的爽感 · 快照 | 打包进 JS 的 `owner.json` | 任何人，打开即可看到机主截至导出时间的数据 |
+| 我的爽感 · 查任意号 | `/api/lookup`（借用机主客户端去 SGP 拉） | 连上机主那台机器的人，输入 `名字#TAG` 即可 |
 
 发布地址：`https://league-fun-rank.app.workbuddy.host/?sharecode=OM76PWU2EG`
 
@@ -597,7 +598,12 @@ export function rankHeroes(dataset, mode, role?): HeroFunRow[]
 默认的 `127.0.0.1` 又是访问者自己。快照让「打开链接就能看到机主的数据」这一条成立，
 实时只是加分项。两条路径都走同一个 `buildSatisfactionProfile`，口径一致。
 
-### 12.2 本地只读 API
+**查任意号**是给人「查自己」用的：访客不需要装客户端，甚至不需要有国服账号，
+只要机主这台机器开着 Riot Client —— 整个查询借用的是机主的登录态和 SGP 通道，
+返回的逐局数据在浏览器里用同一套 `buildSatisfactionProfile` 算分。
+没连上机主时这个入口不出现，只会看到快照和一句“需要机主发在线链接”。
+
+### 12.2 本地 API
 
 `src-tauri/src/local_api.rs`，随应用启动，手写 HTTP/1.1，零新依赖。
 
@@ -606,10 +612,23 @@ export function rankHeroes(dataset, mode, role?): HeroFunRow[]
 | `GET /api/health` | `{ ok, version, players, matches, playerGames, tunnel, share }` |
 | `GET /api/players?limit=40` | `{ total, self, players[{ puuid, name, games, lastPlayed, isSelf }] }` |
 | `GET /api/recent?puuid=&limit=50&queue=2400` | `{ name, returned, skipped, games: RecentGame[] }` |
+| `GET /api/lookup?query=名字%23TAG&depth=40` | `{ name, puuid, total, aram, depthLoaded, games: RecentGame[] }` |
 | `GET /share` | 302 到 `站点?sharecode=…&api=<当前隧道>` |
 
-约束：只读打开 SQLite、只绑 `127.0.0.1`、单次最多 200 局、`LOL_STATS_API=0` 可关。
+约束：查询接口只读打开 SQLite、只绑 `127.0.0.1`、单次最多 200 局、`LOL_STATS_API=0` 可关。
 隧道由应用在接口就绪后自动拉起 `cloudflared`，`LOL_STATS_TUNNEL=0` 可关。
+
+`/api/lookup` 是唯一会写库的接口：它借用本机客户端去 SGP 拉别人的对局，顺手落进缓存，
+同一个号第二次查就走增量。两个必须注意的实现点：
+
+1. **不能直接用名字查。** LCU 的 `player-account/aliases/v1/lookup` 对中文名会返回
+   模糊结果，`resolve_summoner` 取第一条就会查错人（实测把「离于爱者无忧无怖#53258」
+   解析成了另一个玩家）。必须先走 `search_summoner_candidates` 的精确过滤，再拿
+   puuid 去查。
+2. **写缓存时要带完整召唤师资料。** 只传 puuid 时 `summoner_by_puuid` 可能返回空的
+   `gameName`，写进 `stats_cache` 后会把原本的名字覆盖掉，`/api/players` 就只剩
+   puuid 了。所以 lookup 用候选资料构造完整的 `SummonerInfo` 再调用
+   `load_player_stats_with_progress`，并强制刷新一次覆盖坏记录。
 
 “本机主号”的判定不看 `stats_cache` 最新一条（那常常是刚查过的别人），而取
 `player_match_index` 里对局数最多的 puuid。

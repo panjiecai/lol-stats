@@ -51,6 +51,24 @@ export interface LocalRecentResponse {
   games: RecentGame[]
 }
 
+/** `/api/lookup` 的结果：借用机主客户端实时拉到的别人的对局。 */
+export interface LocalLookupResponse {
+  ok: boolean
+  query: string
+  puuid: string
+  name: string
+  profileIconId: number
+  summonerLevel: number
+  privacy: string
+  depthRequested: number
+  depthLoaded: number
+  /** 拉到的对局总数（含非大乱斗）。 */
+  total: number
+  /** 其中队列 2400 的局数。 */
+  aram: number
+  games: RecentGame[]
+}
+
 function readQueryBase(): string {
   try {
     const raw = new URLSearchParams(window.location.search).get(QUERY_KEY)
@@ -136,6 +154,13 @@ export const localApi = {
       base,
       `/api/recent?puuid=${encodeURIComponent(puuid)}&limit=${limit}&queue=2400`,
       20000,
+    ),
+  /** 借用机主的客户端查任意 Riot ID。首次要拉几十局，给足超时。 */
+  lookup: (base: string, query: string, depth = 40) =>
+    request<LocalLookupResponse>(
+      base,
+      `/api/lookup?query=${encodeURIComponent(query)}&depth=${depth}`,
+      150000,
     ),
 }
 
