@@ -18,7 +18,15 @@ import {
   MIN_STATS_DEPTH,
   STATS_DEPTH_OPTIONS,
 } from "../src/statsDepth"
-import type { MatchDetailTeam } from "../src/types"
+import type { MatchDetailTeam, RecentGame } from "../src/types"
+import {
+  buildSatisfactionProfile,
+  calibrateGeneric,
+  heroCombos,
+  rankHeroes,
+  satisfactionData,
+  scoreGame,
+} from "../src/satisfaction"
 import { computeBull, compareBull, comparePointsDesc } from "../src/utils"
 
 let failed = 0
@@ -239,6 +247,186 @@ check("档位升序且都在范围内", STATS_DEPTH_OPTIONS.every((depth, index)
 // 统计口径就是「按 depth 截断」，验证 36 场只会算 36 条
 const sixtyGames = Array.from({ length: 60 }, (_, index) => index)
 check("口径截断到 36 场", sixtyGames.slice(0, clampStatsDepth("36")).length, 36)
+
+// --- 5. 爽感值（Satisfaction）---
+const anchors = satisfactionData.anchors
+check("锚点两端口径一致", calibrateGeneric(anchors.raw[0], anchors), anchors.score[0])
+check("锚点中位 = 56", calibrateGeneric(anchors.raw[3], anchors), anchors.score[3])
+check("锚点封顶 = 95", calibrateGeneric(anchors.raw[anchors.raw.length - 1] + 100, anchors), anchors.score[anchors.score.length - 1])
+check("锚点保底 = 10", calibrateGeneric(-100, anchors), anchors.score[0])
+check("锚点升序", anchors.raw.every((value, index) => index === 0 || value > anchors.raw[index - 1]), true)
+
+const baseGame: RecentGame = {
+  gameId: 1,
+  championId: 236,
+  queueId: 2400,
+  gameMode: "KIWI",
+  win: true,
+  teamId: 100,
+  spell1Id: 4,
+  spell2Id: 14,
+  itemIds: [3006, 6672, 3031, 3036, 3072],
+  perkIds: [],
+  augmentIds: [],
+  teamDamageLeader: true,
+  gameDamageLeader: true,
+  teamMitigationLeader: false,
+  teamHealingLeader: false,
+  teamDamageConversionLeader: true,
+  teamGoldLeader: true,
+  kills: 18,
+  deaths: 8,
+  assists: 20,
+  teamKills: 60,
+  teamDeaths: 40,
+  teamTowerKills: 2,
+  gameTowerKills: 4,
+  teamPlayerCount: 5,
+  gamePlayerCount: 10,
+  teamPuuids: [],
+  kda: 4.75,
+  cs: 120,
+  goldEarned: 16000,
+  damageToChampions: 32000,
+  teamDamageToChampions: 120000,
+  damageSelfMitigated: 2000,
+  totalDamageTaken: 22000,
+  teamDamageSelfMitigated: 30000,
+  teamTotalDamageTaken: 120000,
+  totalHeal: 3000,
+  teamTotalHeal: 20000,
+  teamGoldEarned: 62000,
+  enemyChampionImmobilizations: 3,
+  teamEnemyChampionImmobilizations: 20,
+  immobilizeAndKillWithAlly: 0,
+  teamImmobilizeAndKillWithAlly: 0,
+  gameCreation: 1764000000000,
+  gameDuration: 1200,
+}
+
+const plainGame = scoreGame(baseGame)
+check("普通对局能算分", Boolean(plainGame), true)
+check("普通对局不触发胡法", plainGame?.combo, null)
+check("普通对局不超封顶 + 加成", (plainGame?.score ?? 0) <= 78, true)
+check("分数在 0–100 内", (plainGame?.score ?? -1) >= 0 && (plainGame?.score ?? 101) <= 100, true)
+
+const repeated = scoreGame(baseGame)
+check("同一局重复计算完全一致", plainGame?.score, repeated?.score)
+
+const wrongQueue = scoreGame({ ...baseGame, queueId: 450 })
+check("非目标队列不参与（返回 null）", wrongQueue, null)
+
+const tooShort = scoreGame({ ...baseGame, gameDuration: 300 })
+check("不足 8 分钟不参与", tooShort, null)
+
+// 取该英雄最强胡法的两个强化 id，验证 L2 加成确实突破 L1 封顶
+const luvCombos = heroCombos(236)
+const signature = luvCombos.find((combo) => combo.power >= 55)
+check("卢锡安有 ≥55 强度胡法", Boolean(signature), true)
+const comboGame = scoreGame({ ...baseGame, augmentIds: signature ? [signature.a, signature.b] : [] })
+check("凑出胡法被识别", comboGame?.combo?.label, signature?.label)
+check("胡法局突破 L1 封顶 72", (comboGame?.score ?? 0) > 72, true)
+check("胡法局分数不超过 100", (comboGame?.score ?? 0) <= 100, true)
+check(
+  "胡法局分数高于同条件普通局",
+  (comboGame?.score ?? 0) > (plainGame?.score ?? 0),
+  true,
+)
+
+const weakCombo = scoreGame({
+  ...baseGame,
+  augmentIds: luvCombos.filter((combo) => combo.power < 55).map((combo) => combo.a),
+})
+check("强度不足 55 的组合不算胡法", weakCombo?.combo, null)
+
+// 四种胡法类型都要能走通各自的 execution 分支（数据侧判定，前端只消费 arch）
+for (const arch of ["burst", "siege", "tank", "utility"] as const) {
+  let picked: { championId: number; combo: (typeof luvCombos)[number] } | null = null
+  for (const [championId, list] of Object.entries(satisfactionData.combos)) {
+    const found = list.find((combo) => combo.arch === arch && combo.power >= 55)
+    if (found) {
+      picked = { championId: Number(championId), combo: found }
+      break
+    }
+  }
+  check(`样本里存在 ${arch} 胡法`, Boolean(picked), true)
+  if (!picked) continue
+  const played = scoreGame({
+    ...baseGame,
+    championId: picked.championId,
+    augmentIds: [picked.combo.a, picked.combo.b],
+  })
+  check(`${arch} 胡法被正确打标`, played?.combo?.arch, arch)
+  check(
+    `${arch} 分数在 0–100 且高于封顶`,
+    Boolean(
+      played &&
+        played.score > 72 &&
+        played.score <= 100 &&
+        Number.isFinite(played.score),
+    ),
+    true,
+  )
+}
+
+const emptyProfileResult = buildSatisfactionProfile([])
+check("空战绩降级不崩", emptyProfileResult.dataReady, false)
+check("空战绩样本为 0", emptyProfileResult.sampleGames, 0)
+
+const multiGames: RecentGame[] = Array.from({ length: 30 }, (_, index) => ({
+  ...baseGame,
+  gameId: 1000 + index,
+  gameCreation: baseGame.gameCreation - index * 1_800_000,
+  win: index % 3 !== 0,
+  kills: 6 + (index % 12),
+  deaths: 4 + (index % 9),
+  assists: 10 + (index % 15),
+  augmentIds: signature ? [signature.a, signature.b] : [],
+}))
+
+const profile = buildSatisfactionProfile(multiGames)
+check("画像样本 = 30", profile.sampleGames, 30)
+check("平均分落在 0–100", profile.avg >= 0 && profile.avg <= 100, true)
+check("没有 NaN", Number.isFinite(profile.avg) && Number.isFinite(profile.std) && Number.isFinite(profile.percentile), true)
+check("胡法局计数 = 30", profile.comboGames, 30)
+check("胡法覆盖 100% → 胡法玩家", profile.persona, "胡法玩家")
+check("画像带上最强胡法", profile.bestCombo?.label, signature?.label)
+check("画像有结论句", profile.conclusion.includes("平均"), true)
+
+const limited = buildSatisfactionProfile(multiGames, { limit: 7 })
+check("limit 生效", limited.sampleGames, 7)
+
+const sortedFuns = satisfactionData.heroes.map((hero) => hero.fun)
+check("榜单样本 173 位英雄", satisfactionData.heroes.length, 173)
+check(
+  "榜单按爽度降序",
+  sortedFuns.every((value, index) => index === 0 || value <= sortedFuns[index - 1]),
+  true,
+)
+check("榜首是卢锡安", satisfactionData.heroes[0].name, "卢锡安")
+check("胜率与爽度相关性弱", Math.abs(satisfactionData.spearmanWinFun) < 0.3, true)
+check(
+  "每条组合都带强化 id",
+  Object.values(satisfactionData.combos).every((list) =>
+    list.every((combo) => combo.a > 0 && combo.b > 0 && combo.power > 0),
+  ),
+  true,
+)
+check("分位曲线单调不减", satisfactionData.populationCurve.every(([, value], index) => index === 0 || value >= satisfactionData.populationCurve[index - 1][1]), true)
+
+const rankByFun = rankHeroes(satisfactionData, "fun")
+const rankByUnique = rankHeroes(satisfactionData, "unique")
+check(
+  "总榜与独特榜不是同一顺序",
+  rankByFun.map((hero) => hero.id).join() === rankByUnique.map((hero) => hero.id).join(),
+  false,
+)
+check(
+  "独特榜降序",
+  rankByUnique.every((hero, index) => index === 0 || hero.unique <= rankByUnique[index - 1].unique),
+  true,
+)
+check("按定位筛选有效", rankHeroes(satisfactionData, "fun", "Support").every((hero) => hero.role === "Support"), true)
 
 console.log(failed === 0 ? "\n全部通过" : `\n失败 ${failed} 项`)
 process.exitCode = failed === 0 ? 0 : 1

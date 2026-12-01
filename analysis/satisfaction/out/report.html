@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>爽感值 · 需求验证报告</title>
+<style>
+    :root{
+      --bg:#f4f5f7;--card:#ffffff;--ink:#12161f;--muted:#68707d;--line:#e4e7ec;
+      --gold:#b07d1a;--gold-soft:#fbf3e2;--red:#d94a3d;--blue:#2563eb;
+      --green:#0f766e;--purple:#7c3aed;--slate:#94a3b8;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);
+      font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Source Han Sans SC",system-ui,sans-serif;
+      -webkit-font-smoothing:antialiased;line-height:1.6}
+    .wrap{max-width:1180px;margin:0 auto;padding:40px 24px 72px}
+    .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--gold);font-weight:700;text-transform:uppercase}
+    h1{font-size:40px;line-height:1.15;margin:10px 0 12px;letter-spacing:-.02em}
+    h2{font-size:24px;margin:0 0 6px;letter-spacing:-.01em}
+    h3{font-size:16px;margin:0 0 6px}
+    .lead{font-size:16px;color:#3f4652;max-width:880px;margin:0 0 22px}
+    .muted{color:var(--muted)}
+    .small{font-size:12px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:18px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px rgba(16,24,40,.04)}
+    .pad{padding:24px}
+    .statgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:8px 0 28px}
+    .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+    .stat .n{font-size:28px;font-weight:800;letter-spacing:-.02em}
+    .stat .l{font-size:12px;color:var(--muted);margin-top:2px}
+    .section{margin:42px 0 0}
+    .sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px}
+    .tag{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;
+      background:#f3f4f6;color:#4b5563;font-size:12px;font-weight:600;border:1px solid #e5e7eb}
+    .tag.gold{background:var(--gold-soft);color:var(--gold);border-color:#f1dfb8}
+    .tag.burst{background:#fdf0ee;color:#b93b30;border-color:#f6d4cf}
+    .tag.siege{background:#eef4ff;color:#1d4ed8;border-color:#d7e3ff}
+    .tag.tank{background:#ecfdf5;color:#0f766e;border-color:#c9f0e1}
+    .tag.utility{background:#f5f0ff;color:#6d28d9;border-color:#e4d8ff}
+    .tag.generic{background:#f3f4f6;color:#64748b;border-color:#e5e7eb}
+    .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    .tier{padding:22px;border-radius:16px;border:1px solid var(--line);background:#fff}
+    .tier .k{font-size:12px;font-weight:800;letter-spacing:.08em;color:var(--muted)}
+    .tier .v{font-size:22px;font-weight:800;margin:4px 0 8px}
+    .tier.low{background:#fafafa}
+    .tier.high{background:linear-gradient(180deg,#fffdf7,#fff);border-color:#efdfbd}
+    .formula{margin-top:14px;padding:16px 18px;border-radius:14px;background:#0f172a;color:#e5e7eb;
+      font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.9;overflow:auto}
+    .formula b{color:#fbbf24;font-weight:700}
+    .person{display:grid;grid-template-columns:290px 1fr;gap:16px}
+    .scorebox{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:26px 20px;text-align:center}
+    .scorebox .big{font-size:64px;font-weight:900;letter-spacing:-.04em;line-height:1}
+    .scorebox .unit{font-size:14px;color:var(--muted);margin-top:4px}
+    .scorebox .pct{margin-top:12px;font-size:13px;color:#374151}
+    .tags{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:14px}
+    .concl{margin-top:12px;font-size:13px;color:#4b5563;text-align:left;background:#fafafa;border-radius:10px;padding:12px}
+    .dims{display:flex;flex-direction:column;gap:10px}
+    .dim{display:grid;grid-template-columns:64px 1fr 44px;gap:10px;align-items:center;font-size:13px}
+    .track{height:9px;border-radius:99px;background:#eef0f3;overflow:hidden}
+    .fill{height:100%;border-radius:99px}
+    .recent{display:flex;align-items:flex-end;gap:8px;height:150px;padding:8px 2px 0;overflow:auto}
+    .bar{flex:0 0 26px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;position:relative}
+    .bar .b{width:100%;border-radius:5px 5px 2px 2px;background:#c7ccd4}
+    .bar .v{position:absolute;bottom:-18px;font-size:9px;color:#8b93a1;white-space:nowrap}
+    .bar.combo .b{outline:2px solid #b07d1a;outline-offset:1px}
+    .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:24px}
+    .dot{width:8px;height:8px;border-radius:99px;display:inline-block;margin-right:5px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th{font-size:11px;color:#7a8290;text-align:left;font-weight:700;letter-spacing:.04em;
+      padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+    td{padding:9px 8px;border-bottom:1px solid #f0f1f4;vertical-align:middle}
+    tr:last-child td{border-bottom:none}
+    .hero{display:flex;flex-direction:column;line-height:1.25}
+    .hero b{font-size:13px}
+    .hero span{font-size:10.5px;color:#98a0ad}
+    .minibar{height:6px;border-radius:99px;background:#eef0f3;overflow:hidden;min-width:70px}
+    .minibar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#d8b25a,#b07d1a)}
+    .num{font-variant-numeric:tabular-nums;font-weight:700}
+    .cases{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+    .case{padding:16px;border-radius:14px;border:1px solid var(--line);background:#fff;display:flex;flex-direction:column;gap:8px}
+    .case .name{font-size:15px;font-weight:800}
+    .case .combo{font-size:12px;color:#4b5563;min-height:34px}
+    .case .why{font-size:11.5px;color:#8a5a12;background:#fdf8ec;border-radius:8px;padding:8px}
+    .case .kv{display:flex;justify-content:space-between;font-size:11.5px;color:#6b7280}
+    .case .kv b{color:#111827;font-variant-numeric:tabular-nums}
+    .rolecols{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+    .rolecol{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff}
+    .rolecol .rt{font-size:11px;color:#7a8290;font-weight:700;margin-bottom:8px}
+    .rolecol .r{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px dashed #f1f2f5}
+    .rolecol .r:last-child{border-bottom:none}
+    .note{font-size:12px;color:#6b7280;background:#fafbfc;border:1px dashed #dfe3e8;border-radius:12px;padding:14px 16px}
+    code{background:#f1f3f6;border:1px solid #e5e7eb;border-radius:5px;padding:1px 5px;font-size:11.5px;color:#374151}
+    .footer{margin-top:36px;font-size:12px;color:#98a0ad;text-align:center}
+    @media (max-width:980px){
+      .statgrid{grid-template-columns:repeat(2,1fr)}
+      .person{grid-template-columns:1fr}
+      .cases{grid-template-columns:repeat(2,1fr)}
+      .rolecols{grid-template-columns:repeat(3,1fr)}
+      h1{font-size:30px}
+    }
+    </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">LOL Stats · 需求验证 · 2026-12-01 11:35</div>
+  <h1>胜率榜之外，<br/>还需要一张「爽度榜」</h1>
+  <p class="lead">
+    用 98,256 局国服海克斯大乱斗的十人全量数据，把“爽”拆成两层：
+    <b>击杀、爆发、主宰</b>是通用廉价爽；<b>英雄专属强化组合</b>才是独特爽法。
+    前者决定下限，后者决定这局值不值得截图。
+  </p>
+  <div class="statgrid"><div class="stat"><div class="n">98,256</div><div class="l">海克斯大乱斗对局</div></div><div class="stat"><div class="n">982,560</div><div class="l">玩家×对局样本</div></div><div class="stat"><div class="n">173</div><div class="l">纳入排行的英雄</div></div><div class="stat"><div class="n">0.194</div><div class="l">胜率与爽度秩相关</div></div></div>
+
+  <section class="section">
+    <div class="sec-head">
+      <div><div class="eyebrow">00 · 观点</div><h2>胜率是结果，爽感是体验</h2></div>
+      <span class="tag">Spearman ρ = 0.194</span>
+    </div>
+    <div class="two">
+      <div class="tier low">
+        <div class="k">L1 · 廉价爽（低价值）</div>
+        <div class="v">击杀 · 爆发 · 主宰</div>
+        <p class="small muted" style="margin:0">
+          最容易从数据网站拿到的指标：场均伤害占比、击杀、KDA、胜负。
+          通用、稳定、但谁都能有，边际价值最低。
+        </p>
+      </div>
+      <div class="tier high">
+        <div class="k">L2 · 独特爽法（高价值）</div>
+        <div class="v">英雄 × 强化组合</div>
+        <p class="small muted" style="margin:0">
+          双爆乘算、易损暴击大招、大法师高 CD 居家办公……
+          只有在特定英雄身上才成立的“胡法”，才是稀缺体验。
+        </p>
+      </div>
+    </div>
+    <div class="formula">
+      <b>L1</b> generic = 0.44·击杀爽 + 0.34·输出爽 + 0.22·主宰爽 − 0.10·憋屈<br/>
+      <b>L2</b> combo_power = 0.45·强度 + 0.20·组合增益 + 0.20·独特性 + 0.15·易凑齐<br/>
+      <b>爽感值</b> = min(100, min(72, L1) × (1 + 0.45·combo/100) + 成型加成 + 高光加成)
+    </div>
+    <div class="note" style="margin-top:14px">
+      数据侧的两个反直觉结果：胜率前 20 只有 <b>3</b> 个进入爽度前 20；
+      胜率第 <b>3</b> 的艾翁，爽度排 <b>171</b>；
+      胜率第 <b>37</b> 的卢锡安，爽度排 <b>1</b>。
+      胜率和爽感，确实不是同一件事。
+    </div>
+  </section>
+
+  
+        <section class="section">
+          <div class="sec-head">
+            <div><div class="eyebrow">01 · 个人近期战绩</div><h2>爽感值不是评分，是“这局值不值”</h2></div>
+            <span class="tag">离于爱者无忧无怖#53258 · 近 50 局</span>
+          </div>
+          <div class="person">
+            <div class="card scorebox">
+              <div class="big">62.3</div>
+              <div class="unit">平均爽感 / 100</div>
+              <div class="pct">超过全服 <b>78%</b> 的玩家</div>
+              <div class="tags"><span class="tag gold">收割型</span><span class="tag gold">易爽体质</span></div>
+              <div class="concl">近 50 局平均 62.3 分，超过全服 78% 的玩家；最爽 96.4 分（卡莎），最憋屈 32.2 分。其中 1 局凑出了英雄专属胡法，最强的是「回归基本功 + 小蜜蜂！！！」（爆发秒人）。</div>
+            </div>
+            <div class="card pad">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+                <div><h3>爽感构成</h3><div class="small muted">廉价爽决定下限，专属胡法决定上限</div></div>
+                <div class="small muted">50 局中 1 局凑出胡法</div>
+              </div>
+              <div class="dims" style="margin-top:16px"><div class="dim"><span>击杀爽</span><div class="track"><div class="fill" style="width:66.7%;background:#d94a3d"></div></div><b class="num">67</b></div><div class="dim"><span>输出爽</span><div class="track"><div class="fill" style="width:63.9%;background:#ea580c"></div></div><b class="num">64</b></div><div class="dim"><span>成型爽</span><div class="track"><div class="fill" style="width:64.0%;background:#b07d1a"></div></div><b class="num">64</b></div><div class="dim"><span>主宰爽</span><div class="track"><div class="fill" style="width:32.9%;background:#2563eb"></div></div><b class="num">33</b></div><div class="dim"><span>高光爽</span><div class="track"><div class="fill" style="width:23.0%;background:#7c3aed"></div></div><b class="num">23</b></div><div class="dim"><span>胡法强度</span><div class="track"><div class="fill" style="width:1.5%;background:#0f766e"></div></div><b class="num">1</b></div></div>
+              <div class="legend">
+                <span><i class="dot" style="background:#b07d1a"></i>金框 = 凑出英雄专属胡法</span>
+                <span><i class="dot" style="background:#c7ccd4"></i>灰柱 = 普通对局</span>
+              </div>
+            </div>
+          </div>
+          <div class="card pad" style="margin-top:14px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:10px">
+              <div><h3>近 20 局走势</h3><div class="small muted">按时间从左到右；最高 96.4，最低 32.2</div></div>
+              <div class="small muted">近 10 局趋势 -3.8</div>
+            </div>
+            <div class="recent"><div class="bar" title="崔斯特 · 胜 · 71.0分"><div class="b" style="height:71.0%"></div></div><div class="bar" title="茂凯 · 胜 · 51.7分"><div class="b" style="height:51.7%"></div></div><div class="bar" title="崔斯特 · 胜 · 68.6分"><div class="b" style="height:68.6%"></div></div><div class="bar" title="卡蜜尔 · 负 · 66.9分"><div class="b" style="height:66.9%"></div></div><div class="bar" title="艾克 · 胜 · 76.7分"><div class="b" style="height:76.7%"></div></div><div class="bar" title="派克 · 胜 · 54.7分"><div class="b" style="height:54.7%"></div></div><div class="bar" title="卡蜜尔 · 负 · 53.5分"><div class="b" style="height:53.5%"></div></div><div class="bar" title="阿狸 · 负 · 76.7分"><div class="b" style="height:76.7%"></div></div><div class="bar" title="努努和威朗普 · 胜 · 77.4分"><div class="b" style="height:77.4%"></div></div><div class="bar" title="卡莎 · 负 · 45.2分"><div class="b" style="height:45.2%"></div></div><div class="bar" title="卡特琳娜 · 胜 · 73.9分"><div class="b" style="height:73.9%"></div></div><div class="bar" title="泰隆 · 负 · 76.8分"><div class="b" style="height:76.8%"></div></div><div class="bar" title="德莱文 · 胜 · 76.7分"><div class="b" style="height:76.7%"></div></div><div class="bar" title="沃里克 · 负 · 40.3分"><div class="b" style="height:40.3%"></div></div><div class="bar" title="艾希 · 负 · 32.2分"><div class="b" style="height:32.2%"></div></div><div class="bar" title="普朗克 · 胜 · 60.8分"><div class="b" style="height:60.8%"></div></div><div class="bar" title="巴德 · 胜 · 67.1分"><div class="b" style="height:67.1%"></div></div><div class="bar" title="烬 · 负 · 59.7分"><div class="b" style="height:59.7%"></div></div><div class="bar" title="塞拉斯 · 负 · 42.6分"><div class="b" style="height:42.6%"></div></div><div class="bar" title="波比 · 胜 · 74.7分"><div class="b" style="height:74.7%"></div></div></div>
+            <div class="small muted" style="display:flex;justify-content:space-between;margin-top:6px">
+              <span>← 更早</span><span>最近 →</span>
+            </div>
+            <div style="height:12px"></div>
+            <div style="overflow:auto">
+              <table>
+                <thead><tr><th>英雄</th><th>称号</th><th>胜负</th><th>K/D/A</th><th>伤害占比</th><th>本局胡法</th><th>爽感</th></tr></thead>
+                <tbody><tr><td><b>波比</b></td><td class="muted">圣锤之毅</td><td>胜</td><td class="num">14/13/37</td><td class="num">24.3%</td><td class="small">—</td><td class="num" style="color:#374151">74.7</td></tr><tr><td><b>塞拉斯</b></td><td class="muted">解脱者</td><td>负</td><td class="num">7/17/36</td><td class="num">19.1%</td><td class="small">—</td><td class="num" style="color:#374151">42.6</td></tr><tr><td><b>烬</b></td><td class="muted">戏命师</td><td>负</td><td class="num">12/13/39</td><td class="num">25.1%</td><td class="small">—</td><td class="num" style="color:#374151">59.7</td></tr><tr><td><b>巴德</b></td><td class="muted">星界游神</td><td>胜</td><td class="num">9/3/39</td><td class="num">17.8%</td><td class="small">—</td><td class="num" style="color:#374151">67.1</td></tr><tr><td><b>普朗克</b></td><td class="muted">海洋之灾</td><td>胜</td><td class="num">19/11/23</td><td class="num">15.5%</td><td class="small">—</td><td class="num" style="color:#374151">60.8</td></tr><tr><td><b>艾希</b></td><td class="muted">寒冰射手</td><td>负</td><td class="num">9/10/49</td><td class="num">13.7%</td><td class="small">—</td><td class="num" style="color:#374151">32.2</td></tr><tr><td><b>沃里克</b></td><td class="muted">祖安怒兽</td><td>负</td><td class="num">10/18/26</td><td class="num">16.2%</td><td class="small">—</td><td class="num" style="color:#374151">40.3</td></tr><tr><td><b>德莱文</b></td><td class="muted">荣耀行刑官</td><td>胜</td><td class="num">24/14/31</td><td class="num">19.2%</td><td class="small">—</td><td class="num" style="color:#b07d1a">76.7</td></tr><tr><td><b>泰隆</b></td><td class="muted">刀锋之影</td><td>负</td><td class="num">24/20/31</td><td class="num">30.7%</td><td class="small">—</td><td class="num" style="color:#b07d1a">76.8</td></tr><tr><td><b>卡特琳娜</b></td><td class="muted">不祥之刃</td><td>胜</td><td class="num">10/10/28</td><td class="num">26.1%</td><td class="small">—</td><td class="num" style="color:#374151">73.9</td></tr></tbody>
+              </table>
+            </div>
+            <div class="note" style="margin-top:12px">
+              本周期唯一一局胡法：卡莎 · 回归基本功 + 小蜜蜂！！！（爆发秒人） · 96.4 分
+            </div>
+          </div>
+        </section>
+        
+
+  <section class="section">
+    <div class="sec-head">
+      <div><div class="eyebrow">02 · 全英雄</div><h2>爽度排行：先把“胡法”算出来</h2></div>
+      <span class="tag">Top 20 / 173 英雄</span>
+    </div>
+    <div class="card pad" style="overflow:auto">
+      <table>
+        <thead><tr><th>#</th><th>英雄</th><th>爽度</th><th>独特爽法</th><th>代表胡法</th><th>类型</th><th>基础</th><th>上限</th></tr></thead>
+        <tbody><tr><td class="num" style="color:#b07d1a">1</td><td><div class="hero"><b>卢锡安</b><span>圣枪游侠</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">90.3</b><div class="minibar" style="flex:1"><i style="width:90.3%"></i></div></div></td><td class="num">87.9</td><td class="small">大腕 + 珠光手镯</td><td><span class="tag burst">爆发秒人</span></td><td class="num">99</td><td class="num">91</td></tr><tr><td class="num" style="color:#b07d1a">2</td><td><div class="hero"><b>德莱文</b><span>荣耀行刑官</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">89.2</b><div class="minibar" style="flex:1"><i style="width:89.2%"></i></div></div></td><td class="num">87.3</td><td class="small">旋转至胜 + 珠光手镯</td><td><span class="tag burst">爆发秒人</span></td><td class="num">97</td><td class="num">91</td></tr><tr><td class="num" style="color:#b07d1a">3</td><td><div class="hero"><b>库奇</b><span>英勇投弹手</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">88.6</b><div class="minibar" style="flex:1"><i style="width:88.6%"></i></div></div></td><td class="num">84.9</td><td class="small">珠光护手 + 珠光手镯</td><td><span class="tag burst">双爆秒人</span></td><td class="num">100</td><td class="num">92</td></tr><tr><td class="num" style="color:#b07d1a">4</td><td><div class="hero"><b>奇亚娜</b><span>元素女皇</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">87.8</b><div class="minibar" style="flex:1"><i style="width:87.8%"></i></div></div></td><td class="num">85.0</td><td class="small">狂徒豪气 + 超负荷</td><td><span class="tag burst">爆发秒人</span></td><td class="num">97</td><td class="num">91</td></tr><tr><td class="num" style="color:#b07d1a">5</td><td><div class="hero"><b>格雷福斯</b><span>法外狂徒</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">83.1</b><div class="minibar" style="flex:1"><i style="width:83.1%"></i></div></div></td><td class="num">79.7</td><td class="small">珠光护手 + 珠光手镯</td><td><span class="tag burst">双爆秒人</span></td><td class="num">93</td><td class="num">89</td></tr><tr><td class="num" style="color:#b07d1a">6</td><td><div class="hero"><b>莎弥拉</b><span>沙漠玫瑰</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">82.8</b><div class="minibar" style="flex:1"><i style="width:82.8%"></i></div></div></td><td class="num">79.2</td><td class="small">亮出你的剑 + 旋转至胜</td><td><span class="tag burst">爆发秒人</span></td><td class="num">95</td><td class="num">91</td></tr><tr><td class="num" style="color:#b07d1a">7</td><td><div class="hero"><b>杰斯</b><span>未来守护者</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">82.6</b><div class="minibar" style="flex:1"><i style="width:82.6%"></i></div></div></td><td class="num">78.9</td><td class="small">纯粹主义者 - 术师 + 单曲红人</td><td><span class="tag burst">爆发秒人</span></td><td class="num">92</td><td class="num">88</td></tr><tr><td class="num" style="color:#b07d1a">8</td><td><div class="hero"><b>菲奥娜</b><span>无双剑姬</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">81.2</b><div class="minibar" style="flex:1"><i style="width:81.2%"></i></div></div></td><td class="num">83.1</td><td class="small">秘术冲拳 + 鼓声暴起 低音轰鸣</td><td><span class="tag burst">爆发秒人</span></td><td class="num">80</td><td class="num">87</td></tr><tr><td class="num" style="color:#b07d1a">9</td><td><div class="hero"><b>卡特琳娜</b><span>不祥之刃</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">80.8</b><div class="minibar" style="flex:1"><i style="width:80.8%"></i></div></div></td><td class="num">78.3</td><td class="small">旋转至胜 + 牙仙子</td><td><span class="tag burst">爆发秒人</span></td><td class="num">89</td><td class="num">88</td></tr><tr><td class="num" style="color:#b07d1a">10</td><td><div class="hero"><b>凯特琳</b><span>皮城女警</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">80.6</b><div class="minibar" style="flex:1"><i style="width:80.6%"></i></div></div></td><td class="num">81.4</td><td class="small">亮出你的剑 + 珠光手镯</td><td><span class="tag burst">爆发秒人</span></td><td class="num">80</td><td class="num">88</td></tr><tr><td class="num" style="color:#b07d1a">11</td><td><div class="hero"><b>赫卡里姆</b><span>战争之影</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">79.4</b><div class="minibar" style="flex:1"><i style="width:79.4%"></i></div></div></td><td class="num">80.5</td><td class="small">终极唤醒 + 保持坚定</td><td><span class="tag burst">爆发秒人</span></td><td class="num">86</td><td class="num">91</td></tr><tr><td class="num" style="color:#b07d1a">12</td><td><div class="hero"><b>永恩</b><span>封魔剑魂</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">78.9</b><div class="minibar" style="flex:1"><i style="width:78.9%"></i></div></div></td><td class="num">79.4</td><td class="small">秘术冲拳 + 鼓声暴起 低音轰鸣</td><td><span class="tag burst">爆发秒人</span></td><td class="num">83</td><td class="num">89</td></tr><tr><td class="num" style="color:#b07d1a">13</td><td><div class="hero"><b>普朗克</b><span>海洋之灾</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">78.6</b><div class="minibar" style="flex:1"><i style="width:78.6%"></i></div></div></td><td class="num">75.1</td><td class="small">易损 + 暴击飞弹</td><td><span class="tag burst">双爆秒人</span></td><td class="num">90</td><td class="num">88</td></tr><tr><td class="num" style="color:#b07d1a">14</td><td><div class="hero"><b>厄斐琉斯</b><span>残月之肃</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">77.9</b><div class="minibar" style="flex:1"><i style="width:77.9%"></i></div></div></td><td class="num">77.7</td><td class="small">更万用的瞄准镜 + 亮出你的剑</td><td><span class="tag burst">爆发秒人</span></td><td class="num">84</td><td class="num">88</td></tr><tr><td class="num" style="color:#b07d1a">15</td><td><div class="hero"><b>易</b><span>无极剑圣</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">77.5</b><div class="minibar" style="flex:1"><i style="width:77.5%"></i></div></div></td><td class="num">71.9</td><td class="small">全凭身法 + 秘术冲拳</td><td><span class="tag generic">通用强化</span></td><td class="num">96</td><td class="num">90</td></tr><tr><td class="num" style="color:#b07d1a">16</td><td><div class="hero"><b>斯莫德</b><span>炽炎雏龙</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">77.5</b><div class="minibar" style="flex:1"><i style="width:77.5%"></i></div></div></td><td class="num">84.6</td><td class="small">珠光护手 + 大腕</td><td><span class="tag burst">爆发秒人</span></td><td class="num">59</td><td class="num">84</td></tr><tr><td class="num" style="color:#b07d1a">17</td><td><div class="hero"><b>伊泽瑞尔</b><span>探险家</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">77.4</b><div class="minibar" style="flex:1"><i style="width:77.4%"></i></div></div></td><td class="num">78.0</td><td class="small">亮出你的剑 + 重型</td><td><span class="tag burst">爆发秒人</span></td><td class="num">74</td><td class="num">86</td></tr><tr><td class="num" style="color:#b07d1a">18</td><td><div class="hero"><b>瑞兹</b><span>符文法师</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">76.3</b><div class="minibar" style="flex:1"><i style="width:76.3%"></i></div></div></td><td class="num">78.8</td><td class="small">由心及物 + 翻倍时间</td><td><span class="tag burst">爆发秒人</span></td><td class="num">71</td><td class="num">86</td></tr><tr><td class="num" style="color:#b07d1a">19</td><td><div class="hero"><b>阿萝拉</b><span>双界灵兔</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">76.3</b><div class="minibar" style="flex:1"><i style="width:76.3%"></i></div></div></td><td class="num">73.8</td><td class="small">尤里卡 + 术士果汁盒</td><td><span class="tag generic">通用强化</span></td><td class="num">81</td><td class="num">86</td></tr><tr><td class="num" style="color:#b07d1a">20</td><td><div class="hero"><b>泰隆</b><span>刀锋之影</span></div></td><td><div style="display:flex;align-items:center;gap:8px"><b class="num">76.2</b><div class="minibar" style="flex:1"><i style="width:76.2%"></i></div></div></td><td class="num">69.0</td><td class="small">大力 + 质变：棱彩阶</td><td><span class="tag generic">通用强化</span></td><td class="num">97</td><td class="num">90</td></tr></tbody>
+      </table>
+      <div class="small muted" style="margin-top:10px">基础 = 同榜百分位综合（中位 60% + 上限 20% + 高爽率 20%）；上限 = 该英雄前 10% 对局的爽感。</div>
+    </div>
+
+    <div class="card pad" style="margin-top:14px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:6px">
+        <div><h3>胜率 vs 爽度</h3><div class="small muted">每个点是一位英雄；颜色 = 该英雄最强胡法的类型</div></div>
+        <div class="small muted">右上：又赢又爽 · 右下：赢了但坐牢 · 左上：输了也值</div>
+      </div>
+      
+    <svg viewBox="0 0 1080 430" width="100%" role="img" aria-label="胜率与爽度散点图">
+      <line x1="58" x2="1060" y1="388.0" y2="388.0" stroke="#eef0f3" stroke-width="1"/><text x="48" y="392.0" font-size="10.5" fill="#98a0ad" text-anchor="end">0</text><line x1="58" x2="1060" y1="314.8" y2="314.8" stroke="#eef0f3" stroke-width="1"/><text x="48" y="318.8" font-size="10.5" fill="#98a0ad" text-anchor="end">20</text><line x1="58" x2="1060" y1="241.6" y2="241.6" stroke="#eef0f3" stroke-width="1"/><text x="48" y="245.6" font-size="10.5" fill="#98a0ad" text-anchor="end">40</text><line x1="58" x2="1060" y1="168.4" y2="168.4" stroke="#eef0f3" stroke-width="1"/><text x="48" y="172.4" font-size="10.5" fill="#98a0ad" text-anchor="end">60</text><line x1="58" x2="1060" y1="95.2" y2="95.2" stroke="#eef0f3" stroke-width="1"/><text x="48" y="99.2" font-size="10.5" fill="#98a0ad" text-anchor="end">80</text><line x1="58" x2="1060" y1="22.0" y2="22.0" stroke="#eef0f3" stroke-width="1"/><text x="48" y="26.0" font-size="10.5" fill="#98a0ad" text-anchor="end">100</text><line x1="58.0" x2="58.0" y1="22" y2="388" stroke="#f4f5f7" stroke-width="1"/><text x="58.0" y="410" font-size="10.5" fill="#98a0ad" text-anchor="middle">42%</text><line x1="280.7" x2="280.7" y1="22" y2="388" stroke="#f4f5f7" stroke-width="1"/><text x="280.7" y="410" font-size="10.5" fill="#98a0ad" text-anchor="middle">46%</text><line x1="503.3" x2="503.3" y1="22" y2="388" stroke="#f4f5f7" stroke-width="1"/><text x="503.3" y="410" font-size="10.5" fill="#98a0ad" text-anchor="middle">50%</text><line x1="726.0" x2="726.0" y1="22" y2="388" stroke="#f4f5f7" stroke-width="1"/><text x="726.0" y="410" font-size="10.5" fill="#98a0ad" text-anchor="middle">54%</text><line x1="948.7" x2="948.7" y1="22" y2="388" stroke="#f4f5f7" stroke-width="1"/><text x="948.7" y="410" font-size="10.5" fill="#98a0ad" text-anchor="middle">58%</text><line x1="1060.0" x2="1060.0" y1="22" y2="388" stroke="#f4f5f7" stroke-width="1"/><text x="1060.0" y="410" font-size="10.5" fill="#98a0ad" text-anchor="middle">60%</text><line x1="58" x2="1060" y1="205.0" y2="205.0" stroke="#d9dde4" stroke-dasharray="4 4"/><line x1="503.3" x2="503.3" y1="22" y2="388" stroke="#d9dde4" stroke-dasharray="4 4"/><text x="1037.7" y="358.7" font-size="11" fill="#9aa2ae" text-anchor="end">胜率高、爽度低 → 赢但坐牢</text><text x="80.3" y="36.6" font-size="11" fill="#9aa2ae">胜率低、爽度高 → 输也值</text>
+      <circle cx="591.0" cy="57.5" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卢锡安 · 胜率 51.6% · 爽度 90.3 · 大腕 + 珠光手镯 爆发秒人</title></circle><circle cx="519.1" cy="61.5" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>德莱文 · 胜率 50.3% · 爽度 89.2 · 旋转至胜 + 珠光手镯 爆发秒人</title></circle><circle cx="603.4" cy="63.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>库奇 · 胜率 51.8% · 爽度 88.6 · 珠光护手 + 珠光手镯 双爆秒人</title></circle><circle cx="545.7" cy="66.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奇亚娜 · 胜率 50.8% · 爽度 87.8 · 狂徒豪气 + 超负荷 爆发秒人</title></circle><circle cx="544.2" cy="83.9" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>格雷福斯 · 胜率 50.7% · 爽度 83.1 · 珠光护手 + 珠光手镯 双爆秒人</title></circle><circle cx="332.3" cy="85.0" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>莎弥拉 · 胜率 46.9% · 爽度 82.8 · 亮出你的剑 + 旋转至胜 爆发秒人</title></circle><circle cx="466.3" cy="85.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>杰斯 · 胜率 49.3% · 爽度 82.6 · 纯粹主义者 - 术师 + 单曲红人 爆发秒人</title></circle><circle cx="874.6" cy="90.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>菲奥娜 · 胜率 56.7% · 爽度 81.2 · 秘术冲拳 + 鼓声暴起 低音轰鸣 爆发秒人</title></circle><circle cx="434.4" cy="92.3" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡特琳娜 · 胜率 48.8% · 爽度 80.8 · 旋转至胜 + 牙仙子 爆发秒人</title></circle><circle cx="573.7" cy="93.0" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>凯特琳 · 胜率 51.3% · 爽度 80.6 · 亮出你的剑 + 珠光手镯 爆发秒人</title></circle><circle cx="703.2" cy="97.4" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>赫卡里姆 · 胜率 53.6% · 爽度 79.4 · 终极唤醒 + 保持坚定 爆发秒人</title></circle><circle cx="735.8" cy="99.2" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>永恩 · 胜率 54.2% · 爽度 78.9 · 秘术冲拳 + 鼓声暴起 低音轰鸣 爆发秒人</title></circle><circle cx="570.7" cy="100.3" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>普朗克 · 胜率 51.2% · 爽度 78.6 · 易损 + 暴击飞弹 双爆秒人</title></circle><circle cx="448.6" cy="102.9" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>厄斐琉斯 · 胜率 49.0% · 爽度 77.9 · 更万用的瞄准镜 + 亮出你的剑 爆发秒人</title></circle><circle cx="729.9" cy="104.3" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>易 · 胜率 54.1% · 爽度 77.5 · 全凭身法 + 秘术冲拳 通用强化</title></circle><circle cx="389.8" cy="104.3" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>斯莫德 · 胜率 48.0% · 爽度 77.5 · 珠光护手 + 大腕 爆发秒人</title></circle><circle cx="408.5" cy="104.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>伊泽瑞尔 · 胜率 48.3% · 爽度 77.4 · 亮出你的剑 + 重型 爆发秒人</title></circle><circle cx="633.5" cy="108.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>瑞兹 · 胜率 52.3% · 爽度 76.3 · 由心及物 + 翻倍时间 爆发秒人</title></circle><circle cx="547.8" cy="108.7" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿萝拉 · 胜率 50.8% · 爽度 76.3 · 尤里卡 + 术士果汁盒 通用强化</title></circle><circle cx="522.6" cy="109.1" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>泰隆 · 胜率 50.3% · 爽度 76.2 · 大力 + 质变：棱彩阶 通用强化</title></circle><circle cx="374.5" cy="109.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡莎 · 胜率 47.7% · 爽度 76.0 · 尤里卡 + 小蜜蜂！！！ 爆发秒人</title></circle><circle cx="748.3" cy="110.9" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>艾克 · 胜率 54.4% · 爽度 75.7 · 神射法师 + 鼓声暴起 低音轰鸣 通用强化</title></circle><circle cx="457.9" cy="112.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>菲兹 · 胜率 49.2% · 爽度 75.2 · 回归基本功 + 术士果汁盒 爆发秒人</title></circle><circle cx="1046.6" cy="114.6" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>亚索 · 胜率 59.8% · 爽度 74.7 · 秘术冲拳 + 鼓声暴起 低音轰鸣 爆发秒人</title></circle><circle cx="408.4" cy="115.3" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>塞拉斯 · 胜率 48.3% · 爽度 74.5 · 神射法师 + 小丑学院 爆发秒人</title></circle><circle cx="624.0" cy="117.2" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>凯隐 · 胜率 52.2% · 爽度 74.0 · 旋转至胜 + 牙仙子 爆发秒人</title></circle><circle cx="498.3" cy="118.6" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>佐伊 · 胜率 49.9% · 爽度 73.6 · 史上最大雪球 + 下雪天 爆发秒人</title></circle><circle cx="806.4" cy="120.1" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>塔姆 · 胜率 55.4% · 爽度 73.2 · 坦克引擎 + 巫妖大脑 通用强化</title></circle><circle cx="711.6" cy="121.9" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>赵信 · 胜率 53.7% · 爽度 72.7 · 虚幻武器 + 物法皆修 爆发秒人</title></circle><circle cx="735.0" cy="123.4" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>格温 · 胜率 54.2% · 爽度 72.3 · 虚幻武器 + 神射法师 爆发秒人</title></circle><circle cx="400.5" cy="124.1" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奈德丽 · 胜率 48.2% · 爽度 72.1 · 循环往复 + 咒语裂变 爆发秒人</title></circle><circle cx="209.7" cy="124.1" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿克尚 · 胜率 44.7% · 爽度 72.1 · 连拨击锤 + 暴击飞弹 爆发秒人</title></circle><circle cx="541.0" cy="124.5" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>芸阿娜 · 胜率 50.7% · 爽度 72.0 · 灵魂虹吸 + 狂热者 通用强化</title></circle><circle cx="465.0" cy="124.5" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>弗拉基米尔 · 胜率 49.3% · 爽度 72.0 · 回归基本功 + 尤里卡 爆发秒人</title></circle><circle cx="387.4" cy="125.2" r="3.6" fill="#7c3aed" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>蒙多医生 · 胜率 47.9% · 爽度 71.8 · 死亡之环 + 歌利亚巨人 团队发动机</title></circle><circle cx="745.8" cy="127.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>安蓓萨 · 胜率 54.4% · 爽度 71.1 · 回归基本功 + 大力 爆发秒人</title></circle><circle cx="380.9" cy="129.2" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>雷恩加尔 · 胜率 47.8% · 爽度 70.7 · 大力 + 终极九头蛇 通用强化</title></circle><circle cx="464.9" cy="129.2" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>兰博 · 胜率 49.3% · 爽度 70.7 · 升级：中娅 + 炽燃利息 通用强化</title></circle><circle cx="930.4" cy="131.4" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>崔斯特 · 胜率 57.7% · 爽度 70.1 · 回归基本功 + 回响施放 通用强化</title></circle><circle cx="320.4" cy="133.6" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>霞 · 胜率 46.7% · 爽度 69.5 · 升级：无尽之刃 + 小小的额外帮助 通用强化</title></circle><circle cx="513.7" cy="134.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奥瑞利安·索尔 · 胜率 50.2% · 爽度 69.2 · 炽燃利息 + 别停止引导 爆发秒人</title></circle><circle cx="432.0" cy="134.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>瑟提 · 胜率 48.7% · 爽度 69.2 · 钢化你心 + 飞身踢 爆发秒人</title></circle><circle cx="380.8" cy="135.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>韦鲁斯 · 胜率 47.8% · 爽度 68.9 · 大力 + 亮出你的剑 爆发秒人</title></circle><circle cx="517.4" cy="136.2" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>古拉加斯 · 胜率 50.3% · 爽度 68.8 · 尤里卡 + 连锁反应 爆发秒人</title></circle><circle cx="252.6" cy="138.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>图奇 · 胜率 45.5% · 爽度 68.1 · 质变：棱彩阶 + 升级：无尽之刃 爆发秒人</title></circle><circle cx="476.7" cy="139.5" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>布兰德 · 胜率 49.5% · 爽度 67.9 · 炼狱导管 + 术士果汁盒 爆发秒人</title></circle><circle cx="370.3" cy="141.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>斯维因 · 胜率 47.6% · 爽度 67.3 · 死亡之环 + 贪欲束缚 爆发秒人</title></circle><circle cx="443.7" cy="142.0" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>孙悟空 · 胜率 48.9% · 爽度 67.2 · 小丑学院 + 邦！ 爆发秒人</title></circle><circle cx="473.9" cy="142.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>薇恩 · 胜率 49.5% · 爽度 67.0 · 暗影疾奔 + 邦！ 爆发秒人</title></circle><circle cx="408.3" cy="142.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡尔萨斯 · 胜率 48.3% · 爽度 67.0 · 空投熊 + 炽燃利息 爆发秒人</title></circle><circle cx="300.5" cy="143.1" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>崔丝塔娜 · 胜率 46.4% · 爽度 66.9 · 灵魂虹吸 + 双刀流 通用强化</title></circle><circle cx="524.5" cy="143.5" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>佛耶戈 · 胜率 50.4% · 爽度 66.8 · 灵魂虹吸 + 小丑学院 爆发秒人</title></circle><circle cx="610.1" cy="145.0" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>莉莉娅 · 胜率 51.9% · 爽度 66.4 · 缩小引擎 + 超凡邪恶 爆发秒人</title></circle><circle cx="726.9" cy="146.1" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>凯尔 · 胜率 54.0% · 爽度 66.1 · 神射法师 + 狂热者 通用强化</title></circle><circle cx="789.6" cy="156.3" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>基兰 · 胜率 55.1% · 爽度 63.3 · 扇巴掌 + 大法师 居家办公</title></circle><circle cx="406.9" cy="161.4" r="3.6" fill="#7c3aed" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>赛恩 · 胜率 48.3% · 爽度 61.9 · 钢化你心 + 重量级打击手 团队发动机</title></circle><circle cx="475.0" cy="161.8" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>维迦 · 胜率 49.5% · 爽度 61.8 · 尤里卡 + 急急小子 居家办公</title></circle><circle cx="252.2" cy="165.8" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>嘉文四世 · 胜率 45.5% · 爽度 60.7 · 魔法转物理 + 小丑学院 爆发秒人</title></circle><circle cx="369.8" cy="166.2" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>乌迪尔 · 胜率 47.6% · 爽度 60.6 · 虚幻武器 + 杀戮时间到了 爆发秒人</title></circle><circle cx="161.8" cy="167.7" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>李青 · 胜率 43.9% · 爽度 60.2 · 大力 + 珠光护手 通用强化</title></circle><circle cx="351.5" cy="169.1" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>盖伦 · 胜率 47.3% · 爽度 59.8 · 利刃华尔兹 + 旋转至胜 爆发秒人</title></circle><circle cx="535.6" cy="170.6" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>萨科 · 胜率 50.6% · 爽度 59.4 · 暗影疾奔 + 小丑学院 爆发秒人</title></circle><circle cx="712.1" cy="171.7" r="3.6" fill="#dc2626" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>提莫 · 胜率 53.8% · 爽度 59.1 · 缩小引擎 + 小蜜蜂！！！ 爆发秒人</title></circle><circle cx="780.6" cy="172.4" r="3.6" fill="#7c3aed" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>维克托 · 胜率 55.0% · 爽度 58.9 · 家园卫士 + 术士果汁盒 团队发动机</title></circle><circle cx="138.0" cy="172.8" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>艾希 · 胜率 43.4% · 爽度 58.8 · 纯粹主义者 - 术师 + 大法师 居家办公</title></circle><circle cx="603.1" cy="178.6" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>辛德拉 · 胜率 51.8% · 爽度 57.2 · 无限循环往复 + 术士果汁盒 居家办公</title></circle><circle cx="568.2" cy="187.4" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>内瑟斯 · 胜率 51.2% · 爽度 54.8 · 升级：耀光 + 邦！ 通用强化</title></circle><circle cx="623.9" cy="188.5" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>萨勒芬妮 · 胜率 52.2% · 爽度 54.5 · 缩小引擎 + 狙神飞星 居家办公</title></circle><circle cx="437.3" cy="191.8" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>派克 · 胜率 48.8% · 爽度 53.6 · 暗影疾奔 + 小丑学院 通用强化</title></circle><circle cx="530.2" cy="195.8" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>玛尔扎哈 · 胜率 50.5% · 爽度 52.5 · 炼狱导管 + 小蜜蜂！！！ 居家办公</title></circle><circle cx="548.3" cy="196.2" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿狸 · 胜率 50.8% · 爽度 52.4 · 尤里卡 + 物理转魔法 通用强化</title></circle><circle cx="765.6" cy="199.9" r="3.6" fill="#2563eb" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>娑娜 · 胜率 54.7% · 爽度 51.4 · 蛋白粉奶昔 + 迷人蝴蝶 居家办公</title></circle><circle cx="521.2" cy="200.6" r="3.6" fill="#94a3b8" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>特朗德尔 · 胜率 50.3% · 爽度 51.2 · 缩小引擎 + 地形专家 通用强化</title></circle><circle cx="262.5" cy="201.3" r="3.6" fill="#0f766e" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>科加斯 · 胜率 45.7% · 爽度 51.0 · 重量级打击手 + 坦克引擎 不死战神</title></circle><circle cx="199.3" cy="299.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>洛克 · 胜率 44.5% · 爽度 24.3 · 无胡法</title></circle><circle cx="539.9" cy="299.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>劫 · 胜率 50.7% · 爽度 24.1 · 无胡法</title></circle><circle cx="508.7" cy="302.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡兹克 · 胜率 50.1% · 爽度 23.3 · 无胡法</title></circle><circle cx="340.0" cy="306.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>伊芙琳 · 胜率 47.1% · 爽度 22.2 · 无胡法</title></circle><circle cx="539.4" cy="307.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>潘森 · 胜率 50.6% · 爽度 22.1 · 无胡法</title></circle><circle cx="578.4" cy="308.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡萨丁 · 胜率 51.3% · 爽度 21.8 · 无胡法</title></circle><circle cx="489.6" cy="308.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>烬 · 胜率 49.8% · 爽度 21.6 · 无胡法</title></circle><circle cx="454.7" cy="309.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>贝蕾亚 · 胜率 49.1% · 爽度 21.5 · 无胡法</title></circle><circle cx="475.6" cy="311.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>艾瑞莉娅 · 胜率 49.5% · 爽度 21.0 · 无胡法</title></circle><circle cx="397.4" cy="312.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>魔腾 · 胜率 48.1% · 爽度 20.6 · 无胡法</title></circle><circle cx="224.6" cy="316.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>纳亚菲利 · 胜率 45.0% · 爽度 19.6 · 无胡法</title></circle><circle cx="159.9" cy="316.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿卡丽 · 胜率 43.8% · 爽度 19.6 · 无胡法</title></circle><circle cx="379.9" cy="317.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>泽丽 · 胜率 47.8% · 爽度 19.4 · 无胡法</title></circle><circle cx="301.9" cy="318.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>梅尔 · 胜率 46.4% · 爽度 18.9 · 无胡法</title></circle><circle cx="641.5" cy="319.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>尼菈 · 胜率 52.5% · 爽度 18.6 · 无胡法</title></circle><circle cx="538.3" cy="320.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡蜜尔 · 胜率 50.6% · 爽度 18.5 · 无胡法</title></circle><circle cx="158.2" cy="321.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>乐芙兰 · 胜率 43.8% · 爽度 18.1 · 无胡法</title></circle><circle cx="453.9" cy="323.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡莉丝塔 · 胜率 49.1% · 爽度 17.5 · 无胡法</title></circle><circle cx="331.9" cy="324.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>克格莫 · 胜率 46.9% · 爽度 17.4 · 无胡法</title></circle><circle cx="483.8" cy="325.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>泰达米尔 · 胜率 49.6% · 爽度 17.2 · 无胡法</title></circle><circle cx="290.8" cy="328.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奥拉夫 · 胜率 46.2% · 爽度 16.4 · 无胡法</title></circle><circle cx="231.8" cy="329.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奎因 · 胜率 45.1% · 爽度 16.1 · 无胡法</title></circle><circle cx="579.0" cy="329.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>希瓦娜 · 胜率 51.4% · 爽度 16.0 · 无胡法</title></circle><circle cx="479.2" cy="333.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>贾克斯 · 胜率 49.6% · 爽度 15.0 · 无胡法</title></circle><circle cx="670.3" cy="333.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>亚恒 · 胜率 53.0% · 爽度 14.8 · 无胡法</title></circle><circle cx="744.8" cy="334.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卑尔维斯 · 胜率 54.3% · 爽度 14.7 · 无胡法</title></circle><circle cx="359.2" cy="334.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>沃里克 · 胜率 47.4% · 爽度 14.6 · 无胡法</title></circle><circle cx="227.8" cy="335.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>黛安娜 · 胜率 45.1% · 爽度 14.4 · 无胡法</title></circle><circle cx="329.4" cy="336.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>千珏 · 胜率 46.9% · 爽度 14.2 · 无胡法</title></circle><circle cx="364.7" cy="337.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>蔚 · 胜率 47.5% · 爽度 13.7 · 无胡法</title></circle><circle cx="752.0" cy="337.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>彗 · 胜率 54.5% · 爽度 13.7 · 无胡法</title></circle><circle cx="265.8" cy="338.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>伊莉丝 · 胜率 45.7% · 爽度 13.5 · 无胡法</title></circle><circle cx="331.9" cy="339.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>克烈 · 胜率 46.9% · 爽度 13.4 · 无胡法</title></circle><circle cx="273.0" cy="340.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>亚托克斯 · 胜率 45.9% · 爽度 13.1 · 无胡法</title></circle><circle cx="393.4" cy="343.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>薇古丝 · 胜率 48.0% · 爽度 12.3 · 无胡法</title></circle><circle cx="430.7" cy="343.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>金克丝 · 胜率 48.7% · 爽度 12.2 · 无胡法</title></circle><circle cx="503.3" cy="343.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>沃利贝尔 · 胜率 50.0% · 爽度 12.1 · 无胡法</title></circle><circle cx="384.7" cy="343.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>德莱厄斯 · 胜率 47.9% · 爽度 12.1 · 无胡法</title></circle><circle cx="499.1" cy="344.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>斯卡纳 · 胜率 49.9% · 爽度 12.0 · 无胡法</title></circle><circle cx="567.4" cy="345.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>锐雯 · 胜率 51.2% · 爽度 11.6 · 无胡法</title></circle><circle cx="494.6" cy="346.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>塔莉垭 · 胜率 49.8% · 爽度 11.4 · 无胡法</title></circle><circle cx="274.6" cy="347.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>纳尔 · 胜率 45.9% · 爽度 11.0 · 无胡法</title></circle><circle cx="580.4" cy="347.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>维克兹 · 胜率 51.4% · 爽度 11.0 · 无胡法</title></circle><circle cx="489.8" cy="349.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>厄运小姐 · 胜率 49.8% · 爽度 10.6 · 无胡法</title></circle><circle cx="447.7" cy="349.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿兹尔 · 胜率 49.0% · 爽度 10.6 · 无胡法</title></circle><circle cx="143.7" cy="350.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>莫德凯撒 · 胜率 43.5% · 爽度 10.3 · 无胡法</title></circle><circle cx="400.4" cy="350.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>泽拉斯 · 胜率 48.2% · 爽度 10.3 · 无胡法</title></circle><circle cx="333.4" cy="351.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>希维尔 · 胜率 46.9% · 爽度 10.0 · 无胡法</title></circle><circle cx="291.9" cy="351.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>凯南 · 胜率 46.2% · 爽度 10.0 · 无胡法</title></circle><circle cx="447.6" cy="352.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奥莉安娜 · 胜率 49.0% · 爽度 9.7 · 无胡法</title></circle><circle cx="548.9" cy="352.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>雷克塞 · 胜率 50.8% · 爽度 9.7 · 无胡法</title></circle><circle cx="355.3" cy="353.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>雷克顿 · 胜率 47.3% · 爽度 9.4 · 无胡法</title></circle><circle cx="425.8" cy="355.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>丽桑卓 · 胜率 48.6% · 爽度 9.0 · 无胡法</title></circle><circle cx="356.3" cy="359.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>墨菲特 · 胜率 47.4% · 爽度 7.7 · 无胡法</title></circle><circle cx="218.5" cy="360.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡西奥佩娅 · 胜率 44.9% · 爽度 7.5 · 无胡法</title></circle><circle cx="578.3" cy="360.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>安妮 · 胜率 51.3% · 爽度 7.4 · 无胡法</title></circle><circle cx="572.5" cy="361.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>波比 · 胜率 51.2% · 爽度 7.2 · 无胡法</title></circle><circle cx="238.4" cy="362.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>厄加特 · 胜率 45.2% · 爽度 7.0 · 无胡法</title></circle><circle cx="313.4" cy="363.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>瑟庄妮 · 胜率 46.6% · 爽度 6.8 · 无胡法</title></circle><circle cx="267.3" cy="363.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>努努和威朗普 · 胜率 45.8% · 爽度 6.8 · 无胡法</title></circle><circle cx="182.9" cy="364.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>俄洛伊 · 胜率 44.2% · 爽度 6.5 · 无胡法</title></circle><circle cx="438.4" cy="364.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>吉格斯 · 胜率 48.8% · 爽度 6.5 · 无胡法</title></circle><circle cx="435.6" cy="364.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>费德提克 · 胜率 48.8% · 爽度 6.4 · 无胡法</title></circle><circle cx="455.4" cy="366.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>黑默丁格 · 胜率 49.1% · 爽度 5.9 · 无胡法</title></circle><circle cx="594.0" cy="366.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>辛吉德 · 胜率 51.6% · 爽度 5.8 · 无胡法</title></circle><circle cx="402.4" cy="367.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>赛娜 · 胜率 48.2% · 爽度 5.7 · 无胡法</title></circle><circle cx="346.4" cy="367.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>慎 · 胜率 47.2% · 爽度 5.5 · 无胡法</title></circle><circle cx="768.3" cy="368.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>莫甘娜 · 胜率 54.8% · 爽度 5.4 · 无胡法</title></circle><circle cx="598.9" cy="369.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>加里奥 · 胜率 51.7% · 爽度 5.1 · 无胡法</title></circle><circle cx="555.6" cy="369.7" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>茂凯 · 胜率 50.9% · 爽度 5.0 · 无胡法</title></circle><circle cx="202.4" cy="370.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>妮蔻 · 胜率 44.6% · 爽度 4.9 · 无胡法</title></circle><circle cx="167.8" cy="370.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奎桑提 · 胜率 44.0% · 爽度 4.8 · 无胡法</title></circle><circle cx="338.0" cy="371.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿木木 · 胜率 47.0% · 爽度 4.5 · 无胡法</title></circle><circle cx="493.1" cy="372.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>婕拉 · 胜率 49.8% · 爽度 4.2 · 无胡法</title></circle><circle cx="92.9" cy="373.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>约里克 · 胜率 42.6% · 爽度 4.1 · 无胡法</title></circle><circle cx="117.5" cy="373.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>扎克 · 胜率 43.1% · 爽度 4.0 · 无胡法</title></circle><circle cx="348.8" cy="374.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>拉克丝 · 胜率 47.2% · 爽度 3.7 · 无胡法</title></circle><circle cx="639.2" cy="374.8" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>芮尔 · 胜率 52.4% · 爽度 3.6 · 无胡法</title></circle><circle cx="464.4" cy="375.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>锤石 · 胜率 49.3% · 爽度 3.5 · 无胡法</title></circle><circle cx="269.9" cy="376.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>奥恩 · 胜率 45.8% · 爽度 3.2 · 无胡法</title></circle><circle cx="730.1" cy="376.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>阿利斯塔 · 胜率 54.1% · 爽度 3.2 · 无胡法</title></circle><circle cx="154.6" cy="376.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>巴德 · 胜率 43.7% · 爽度 3.2 · 无胡法</title></circle><circle cx="116.8" cy="378.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>艾尼维亚 · 胜率 43.1% · 爽度 2.7 · 无胡法</title></circle><circle cx="526.8" cy="378.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>蕾欧娜 · 胜率 50.4% · 爽度 2.6 · 无胡法</title></circle><circle cx="496.9" cy="378.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>诺提勒斯 · 胜率 49.9% · 爽度 2.6 · 无胡法</title></circle><circle cx="399.0" cy="380.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>布里茨 · 胜率 48.1% · 爽度 2.1 · 无胡法</title></circle><circle cx="235.2" cy="380.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>拉莫斯 · 胜率 45.2% · 爽度 2.1 · 无胡法</title></circle><circle cx="559.8" cy="382.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>卡尔玛 · 胜率 51.0% · 爽度 1.6 · 无胡法</title></circle><circle cx="399.9" cy="382.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>塔里克 · 胜率 48.1% · 爽度 1.5 · 无胡法</title></circle><circle cx="218.8" cy="383.2" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>布隆 · 胜率 44.9% · 爽度 1.3 · 无胡法</title></circle><circle cx="566.2" cy="383.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>洛 · 胜率 51.1% · 爽度 1.2 · 无胡法</title></circle><circle cx="628.9" cy="384.3" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>烈娜塔 · 戈拉斯克 · 胜率 52.3% · 爽度 1.0 · 无胡法</title></circle><circle cx="463.9" cy="385.1" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>娜美 · 胜率 49.3% · 爽度 0.8 · 无胡法</title></circle><circle cx="739.3" cy="385.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>悠米 · 胜率 54.2% · 爽度 0.7 · 无胡法</title></circle><circle cx="695.0" cy="385.4" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>米利欧 · 胜率 53.4% · 爽度 0.7 · 无胡法</title></circle><circle cx="821.4" cy="386.5" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>迦娜 · 胜率 55.7% · 爽度 0.4 · 无胡法</title></circle><circle cx="890.0" cy="386.9" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>艾翁 · 胜率 56.9% · 爽度 0.3 · 无胡法</title></circle><circle cx="545.0" cy="387.6" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>索拉卡 · 胜率 50.7% · 爽度 0.1 · 无胡法</title></circle><circle cx="582.6" cy="388.0" r="3.6" fill="#cbd5e1" fill-opacity=".72" stroke="#fff" stroke-width=".7"><title>璐璐 · 胜率 51.4% · 爽度 0.0 · 无胡法</title></circle>
+      <text x="545.0" y="41.5" font-size="11.5" font-weight="700" fill="#1f2937" paint-order="stroke" stroke="#fff" stroke-width="3.2" stroke-linejoin="round">卢锡安</text><text x="217.7" y="116.1" font-size="11.5" font-weight="700" fill="#1f2937" paint-order="stroke" stroke="#fff" stroke-width="3.2" stroke-linejoin="round">阿克尚</text><text x="670.1" y="165.7" font-size="11.5" font-weight="700" fill="#1f2937" paint-order="stroke" stroke="#fff" stroke-width="3.2" stroke-linejoin="round">提莫</text><text x="146.0" y="160.8" font-size="11.5" font-weight="700" fill="#1f2937" paint-order="stroke" stroke="#fff" stroke-width="3.2" stroke-linejoin="round">艾希</text>
+      <text x="559.0" y="422" font-size="11" fill="#6b7280" text-anchor="middle">英雄胜率</text>
+      <text x="14" y="205.0" font-size="11" fill="#6b7280" transform="rotate(-90 14 205.0)" text-anchor="middle">爽度</text>
+    </svg>
+    
+      <div class="legend">
+        <span><i class="dot" style="background:#dc2626"></i>双爆/爆发</span>
+        <span><i class="dot" style="background:#2563eb"></i>居家办公</span>
+        <span><i class="dot" style="background:#0f766e"></i>不死战神</span>
+        <span><i class="dot" style="background:#7c3aed"></i>团队发动机</span>
+        <span><i class="dot" style="background:#cbd5e1"></i>无明确胡法</span>
+      </div>
+    </div>
+
+    <div style="margin-top:18px">
+      <h3>五个可复现的“高级爽法”</h3>
+      <div class="small muted" style="margin-bottom:10px">样本、胜率、伤害占比均来自本地缓存；提升是相对该英雄自身基线</div>
+      <div class="cases">
+        <div class="case">
+          <div class="name">卢锡安 <span class="small muted">#1</span></div>
+          <div class="combo">珠光护手 + 易损</div>
+          <div><span class="tag burst">双爆秒人</span></div>
+          <div class="kv"><span>样本</span><b>569 局</b></div>
+          <div class="kv"><span>胜率</span><b>66.8% <span style="color:#0f766e">(+15.2pp)</span></b></div>
+          <div class="kv"><span>伤害占比</span><b>27.6%</b></div>
+          <div class="kv"><span>场均击杀</span><b>20.7</b></div>
+          <div class="why">圣枪洗礼可暴击，R 扫射吃暴击收益</div>
+        </div>
+        
+        <div class="case">
+          <div class="name">德莱文 <span class="small muted">#2</span></div>
+          <div class="combo">旋转至胜 + 珠光手镯</div>
+          <div><span class="tag burst">爆发秒人</span></div>
+          <div class="kv"><span>样本</span><b>168 局</b></div>
+          <div class="kv"><span>胜率</span><b>63.7% <span style="color:#0f766e">(+13.4pp)</span></b></div>
+          <div class="kv"><span>伤害占比</span><b>28.8%</b></div>
+          <div class="kv"><span>场均击杀</span><b>19.4</b></div>
+          <div class="why">旋转飞斧 + 暴击装，双爆乘算</div>
+        </div>
+        
+        <div class="case">
+          <div class="name">艾希 <span class="small muted">#65</span></div>
+          <div class="combo">纯粹主义者 - 术师 + 大法师</div>
+          <div><span class="tag siege">居家办公</span></div>
+          <div class="kv"><span>样本</span><b>123 局</b></div>
+          <div class="kv"><span>胜率</span><b>77.2% <span style="color:#0f766e">(+33.8pp)</span></b></div>
+          <div class="kv"><span>伤害占比</span><b>16.6%</b></div>
+          <div class="kv"><span>场均击杀</span><b>6.0</b></div>
+          <div class="why">大招全球流，高急速下可远程办公</div>
+        </div>
+        
+        <div class="case">
+          <div class="name">提莫 <span class="small muted">#63</span></div>
+          <div class="combo">虚幻武器 + 循环往复</div>
+          <div><span class="tag siege">居家办公</span></div>
+          <div class="kv"><span>样本</span><b>349 局</b></div>
+          <div class="kv"><span>胜率</span><b>66.5% <span style="color:#0f766e">(+12.7pp)</span></b></div>
+          <div class="kv"><span>伤害占比</span><b>21.0%</b></div>
+          <div class="kv"><span>场均击杀</span><b>10.6</b></div>
+          <div class="why">蘑菇阵 + 高急速，守家消耗</div>
+        </div>
+        
+        <div class="case">
+          <div class="name">阿克尚 <span class="small muted">#32</span></div>
+          <div class="combo">连拨击锤 + 暴击飞弹</div>
+          <div><span class="tag burst">爆发秒人</span></div>
+          <div class="kv"><span>样本</span><b>83 局</b></div>
+          <div class="kv"><span>胜率</span><b>61.4% <span style="color:#0f766e">(+16.7pp)</span></b></div>
+          <div class="kv"><span>伤害占比</span><b>23.4%</b></div>
+          <div class="kv"><span>场均击杀</span><b>19.1</b></div>
+          <div class="why">E 钩索接平A，连拨击锤放大爆发</div>
+        </div>
+        </div>
+    </div>
+
+    <div class="card pad" style="margin-top:14px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:10px">
+        <div><h3>同定位前 3</h3><div class="small muted">绝对榜被射手/刺客统治；同定位榜回答“我这个位置玩谁最爽”</div></div>
+      </div>
+      <div class="rolecols"><div class="rolecol"><div class="rt">射手 · 同定位前 3</div><div class="r"><span>卢锡安</span><b>90</b></div><div class="r"><span>德莱文</span><b>89</b></div><div class="r"><span>库奇</span><b>89</b></div></div><div class="rolecol"><div class="rt">刺客 · 同定位前 3</div><div class="r"><span>奇亚娜</span><b>88</b></div><div class="r"><span>卡特琳娜</span><b>81</b></div><div class="r"><span>泰隆</span><b>76</b></div></div><div class="rolecol"><div class="rt">法师 · 同定位前 3</div><div class="r"><span>瑞兹</span><b>76</b></div><div class="r"><span>阿萝拉</span><b>76</b></div><div class="r"><span>塞拉斯</span><b>74</b></div></div><div class="rolecol"><div class="rt">战士 · 同定位前 3</div><div class="r"><span>杰斯</span><b>83</b></div><div class="r"><span>菲奥娜</span><b>81</b></div><div class="r"><span>赫卡里姆</span><b>79</b></div></div><div class="rolecol"><div class="rt">坦克 · 同定位前 3</div><div class="r"><span>塔姆</span><b>73</b></div><div class="r"><span>蒙多医生</span><b>72</b></div><div class="r"><span>赛恩</span><b>62</b></div></div><div class="rolecol"><div class="rt">辅助 · 同定位前 3</div><div class="r"><span>基兰</span><b>63</b></div><div class="r"><span>萨勒芬妮</span><b>54</b></div><div class="r"><span>派克</span><b>54</b></div></div></div>
+    </div>
+
+    <div class="card pad" style="margin-top:14px;overflow:auto">
+      <h3 style="margin-bottom:8px">榜单末尾：赢也不爽的典型</h3>
+      <table>
+        <thead><tr><th>#</th><th>英雄</th><th>爽度</th><th>基础</th><th>坐牢率</th><th>胜率</th></tr></thead>
+        <tbody><tr><td class="num" style="color:#9aa2ae">169</td><td><div class="hero"><b>米利欧</b><span>明烛</span></div></td><td class="num">0.7</td><td class="num">3</td><td class="num">78.4%</td><td class="num">53.4%</td></tr><tr><td class="num" style="color:#9aa2ae">170</td><td><div class="hero"><b>迦娜</b><span>风暴之怒</span></div></td><td class="num">0.4</td><td class="num">2</td><td class="num">84.0%</td><td class="num">55.7%</td></tr><tr><td class="num" style="color:#9aa2ae">171</td><td><div class="hero"><b>艾翁</b><span>翠神</span></div></td><td class="num">0.3</td><td class="num">1</td><td class="num">86.3%</td><td class="num">56.9%</td></tr><tr><td class="num" style="color:#9aa2ae">172</td><td><div class="hero"><b>索拉卡</b><span>众星之子</span></div></td><td class="num">0.1</td><td class="num">0</td><td class="num">87.8%</td><td class="num">50.7%</td></tr><tr><td class="num" style="color:#9aa2ae">173</td><td><div class="hero"><b>璐璐</b><span>仙灵女巫</span></div></td><td class="num">0.0</td><td class="num">0</td><td class="num">90.2%</td><td class="num">51.4%</td></tr></tbody>
+      </table>
+      <div class="note" style="margin-top:12px">
+        末尾不是“弱”，而是“爽感结构单一”：基础击杀/伤害低，且没有可识别的专属胡法。
+        艾翁胜率第 3，但 86.3% 的对局落在坐牢区；
+        这正是“赢和爽不是一回事”的极端样本。
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="sec-head"><div><div class="eyebrow">03 · 口径</div><h2>怎么算，以及哪里会算错</h2></div></div>
+    <div class="two">
+      <div class="card pad">
+        <h3>数据源</h3>
+        <ul class="small" style="margin:8px 0 0;padding-left:18px;color:#4b5563;line-height:2">
+          <li>本地 SGP 缓存：98,256 局、982,560 人次，2026-09-01 起，队列 2400，≥8 分钟，10 人完整对局。</li>
+          <li>hexdata 公共数据：英雄/强化/装备元数据，`bands.json`、`destiny.json` 可直接拉取；英雄详情接口需登录。</li>
+          <li>强化名称与稀有度：CommunityDragon `cherry-augments.json`（zh_CN）。</li>
+          <li>英雄名称/定位：Data Dragon 16.23.1（zh_CN）。</li>
+        </ul>
+      </div>
+      <div class="card pad">
+        <h3>边界</h3>
+        <ul class="small" style="margin:8px 0 0;padding-left:18px;color:#4b5563;line-height:2">
+          <li>组合增益是相关性，不是因果；玩家会主动选择强化，存在选择偏差。</li>
+          <li>样本集中在国服、当前账号 MMR 附近，不代表全分段。</li>
+          <li>“爽”有主观成分；模型只覆盖可观测的行为与结果。</li>
+          <li>特殊/无名强化（如乐队卡）已排除；版本更新后需重跑锚点。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="note" style="margin-top:14px">
+      复现：<code>python analysis/satisfaction/analyze.py</code> → <code>out/summary.json</code>；
+      本页由 <code>render_report.py</code> 生成，无外部依赖。
+    </div>
+  </section>
+
+  <div class="footer">
+    LOL Stats · 娱乐性数据分析，不代表 Riot 官方评价 · 2026-12-01 11:35
+  </div>
+</div>
+</body>
+</html>

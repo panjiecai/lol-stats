@@ -42,6 +42,7 @@ import AssetIcon from "./AssetIcon.vue"
 import ChampionAvatar from "./ChampionAvatar.vue"
 import AugmentComboFinder from "./AugmentComboFinder.vue"
 import FunStatsPanel from "./FunStatsPanel.vue"
+import SatisfactionPanel from "./SatisfactionPanel.vue"
 import GameRecordList from "./GameRecordList.vue"
 import {
   buildChampionProfiles,
@@ -2089,6 +2090,13 @@ function errorMessage(error: unknown) {
         </div>
       </aside>
     </div>
+
+    <SatisfactionPanel
+      v-if="!selectedChampionId"
+      :games="stats.recentGames"
+      :champions="champions"
+      :augments="gameAssets.augments"
+    />
 
     <div class="fun-stats-entry" v-if="!selectedChampionId">
       <button

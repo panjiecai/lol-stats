@@ -1,0 +1,606 @@
+// 爽感值（satisfaction）—— 两层模型
+//
+// L1 廉价爽：击杀 / 输出 / 主宰。通用、易得，单局有封顶（base_cap = 72）。
+// L2 独特爽：英雄 × 强化组合（“胡法”）。权重高，决定上限。
+//
+// 数据侧由 analysis/satisfaction/analyze.py 离线算好，打包进
+// src/assets/satisfaction/satisfaction-data.json；前端只做单局打分与聚合，
+// 不发起任何运行时网络请求。
+import type { GameAssetEntry, RecentGame } from "./types"
+import rawDataset from "./assets/satisfaction/satisfaction-data.json"
+
+export type SatisfactionArch = "burst" | "siege" | "tank" | "utility" | "generic"
+
+export interface SatisfactionAnchors {
+  q: number[]
+  /** 原始分位点（generic_raw 的分布） */
+  raw: number[]
+  /** 对应的百分制刻度 */
+  score: number[]
+}
+
+export interface SatisfactionCombo {
+  a: number
+  b: number
+  label: string
+  arch: SatisfactionArch
+  archCn: string
+  power: number
+  n: number
+  liftWin: number
+  liftDmg: number
+  liftKills: number
+  cooccur: number
+  specificity: number
+}
+
+export interface HeroFunRow {
+  id: number
+  name: string
+  role: string
+  roleCn: string
+  fun: number
+  unique: number
+  basic: number
+  stability: number
+  rank: number
+  winRank: number
+  roleRank: number
+  roleSize: number
+  winRate: number
+  n: number
+  median: number
+  p90: number
+  highRate: number
+  lowRate: number
+  comboCount: number
+  best: Omit<SatisfactionCombo, "a" | "b" | "specificity"> | null
+}
+
+export interface SatisfactionDataset {
+  generatedAt: string
+  since: string
+  matches: number
+  playerGames: number
+  queueId: number
+  minDuration: number
+  samplePlayers: number
+  spearmanWinFun: number
+  anchors: SatisfactionAnchors
+  /** [分位, 该分位对应的玩家平均分]，共 201 点 */
+  populationCurve: [number, number][]
+  combos: Record<string, SatisfactionCombo[]>
+  heroes: HeroFunRow[]
+}
+
+export interface SatisfactionDimensions {
+  kill: number
+  damage: number
+  build: number
+  domination: number
+  highlight: number
+  combo: number
+}
+
+export interface GameSatisfaction {
+  gameId: number
+  gameCreation: number
+  championId: number
+  win: boolean
+  kills: number
+  deaths: number
+  assists: number
+  duration: number
+  dmgShare: number
+  goldShare: number
+  takenShare: number
+  healShare: number
+  controlShare: number
+  generic: number
+  score: number
+  adjustedBase: number
+  combo: SatisfactionCombo | null
+  arch: SatisfactionArch
+  killJoy: number
+  damageJoy: number
+  domination: number
+  buildJoy: number
+  highlightJoy: number
+}
+
+export interface SatisfactionProfile {
+  games: GameSatisfaction[]
+  sampleGames: number
+  avg: number
+  median: number
+  p90: number
+  max: number
+  min: number
+  std: number
+  trend: number
+  highRate: number
+  lowRate: number
+  winRate: number
+  percentile: number
+  dims: SatisfactionDimensions
+  comboGames: number
+  comboRate: number
+  archCount: Record<string, number>
+  persona: string
+  constitution: string
+  tags: string[]
+  conclusion: string
+  best: GameSatisfaction | null
+  worst: GameSatisfaction | null
+  bestCombo: SatisfactionCombo | null
+  dataReady: boolean
+}
+
+export const satisfactionData = rawDataset as unknown as SatisfactionDataset
+
+/** 无数据时的空画像：UI 用它做降级，不抛错。 */
+export function emptyProfile(): SatisfactionProfile {
+  return {
+    games: [],
+    sampleGames: 0,
+    avg: 0,
+    median: 0,
+    p90: 0,
+    max: 0,
+    min: 0,
+    std: 0,
+    trend: 0,
+    highRate: 0,
+    lowRate: 0,
+    winRate: 0,
+    percentile: 0,
+    dims: { kill: 0, damage: 0, build: 0, domination: 0, highlight: 0, combo: 0 },
+    comboGames: 0,
+    comboRate: 0,
+    archCount: {},
+    persona: "",
+    constitution: "",
+    tags: [],
+    conclusion: "",
+    best: null,
+    worst: null,
+    bestCombo: null,
+    dataReady: false,
+  }
+}
+
+function clamp01(value: number) {
+  return value < 0 ? 0 : value > 1 ? 1 : value
+}
+
+function round1(value: number) {
+  return Math.round(value * 10) / 10
+}
+
+function quantile(sortedAsc: number[], q: number) {
+  if (!sortedAsc.length) return 0
+  const index = Math.min(
+    sortedAsc.length - 1,
+    Math.max(0, Math.round(q * (sortedAsc.length - 1))),
+  )
+  return sortedAsc[index]
+}
+
+function interpolate(x: number, xs: number[], ys: number[]) {
+  if (!xs.length || !ys.length) return 0
+  if (x <= xs[0]) return ys[0]
+  if (x >= xs[xs.length - 1]) return ys[ys.length - 1]
+  for (let index = 1; index < xs.length; index += 1) {
+    if (x <= xs[index]) {
+      const span = xs[index] - xs[index - 1]
+      const t = span <= 0 ? 0 : (x - xs[index - 1]) / span
+      return ys[index - 1] + (ys[index] - ys[index - 1]) * t
+    }
+  }
+  return ys[ys.length - 1]
+}
+
+/** 把 generic_raw 按全服分位锚点校准成百分制（50 ≈ 中位对局）。 */
+export function calibrateGeneric(rawValue: number, anchors: SatisfactionAnchors) {
+  return round1(interpolate(rawValue, anchors.raw, anchors.score))
+}
+
+/** 玩家平均分在样本玩家中的分位（0–100）。 */
+export function satisfactionPercentile(average: number, curve: [number, number][]) {
+  if (!curve.length) return 0
+  if (average <= curve[0][1]) return 0
+  const last = curve[curve.length - 1]
+  if (average >= last[1]) return 100
+  for (let index = 1; index < curve.length; index += 1) {
+    const [prevQ, prevV] = curve[index - 1]
+    const [currQ, currV] = curve[index]
+    if (average <= currV) {
+      const span = currV - prevV
+      const t = span <= 0 ? 0 : (average - prevV) / span
+      return round1((prevQ + (currQ - prevQ) * t) * 100)
+    }
+  }
+  return 100
+}
+
+const RARITY_WEIGHT: Record<string, number> = {
+  gold: 0.9,
+  prismatic: 1.3,
+  silver: 0.4,
+  bronze: 0.4,
+}
+
+export interface ScoreGameOptions {
+  dataset?: SatisfactionDataset
+  /** 强化 id → 稀有度；缺省时按金色（0.9）估算，只影响 4% 权重的成型分。 */
+  augmentRarity?: Map<number, string>
+}
+
+function augmentWeights(ids: number[], rarity?: Map<number, string>) {
+  let gold = 0
+  let prism = 0
+  let silver = 0
+  for (const id of ids) {
+    const rarityKey = rarity?.get(id)
+    if (rarity && !rarityKey) continue
+    if (rarityKey === "gold") gold += 1
+    else if (rarityKey === "prismatic") prism += 1
+    else if (rarityKey === "silver" || rarityKey === "bronze") silver += 1
+    else gold += 1
+  }
+  return { count: rarity ? ids.filter((id) => rarity.has(id)).length : ids.length, gold, prism, silver }
+}
+
+function executionScore(game: GameSatisfaction, arch: SatisfactionArch) {
+  const win = game.win ? 100 : 0
+  const lowDeath = 100 * clamp01((12 - game.deaths) / 8)
+  const assist = 100 * clamp01(game.assists / 25)
+  const taken = 100 * clamp01(game.takenShare / 0.3)
+  const heal = 100 * clamp01(game.healShare / 0.25)
+  const control = 100 * clamp01(game.controlShare / 0.3)
+  if (arch === "burst") return 0.45 * game.damageJoy + 0.35 * game.killJoy + 0.2 * win
+  if (arch === "siege") return 0.35 * win + 0.25 * lowDeath + 0.25 * assist + 0.15 * game.damageJoy
+  if (arch === "tank") return 0.35 * taken + 0.25 * lowDeath + 0.2 * assist + 0.2 * win
+  if (arch === "utility") {
+    return 0.35 * Math.max(heal, control) + 0.25 * assist + 0.2 * win + 0.2 * lowDeath
+  }
+  return game.generic
+}
+
+/** 单局爽感。不满足模式/时长条件时返回 null，由调用方过滤。 */
+export function scoreGame(
+  game: RecentGame,
+  options: ScoreGameOptions = {},
+): GameSatisfaction | null {
+  const dataset = options.dataset ?? satisfactionData
+  if (game.queueId !== dataset.queueId) return null
+  const duration = game.gameDuration || 0
+  if (duration < dataset.minDuration) return null
+
+  const kills = game.kills || 0
+  const deaths = game.deaths || 0
+  const assists = game.assists || 0
+  const minutes = Math.max(duration / 60, 1)
+  const damage = game.damageToChampions || 0
+  const gold = game.goldEarned || 0
+  const teamDamage = Math.max(game.teamDamageToChampions || 0, 1)
+  const teamGold = Math.max(game.teamGoldEarned || 0, 1)
+  const teamKills = game.teamKills || 0
+  const enemyKills = game.teamDeaths || 0
+
+  const dmgShare = damage / teamDamage
+  const goldShare = gold / teamGold
+  const taken =
+    (game.totalDamageTaken || 0) + (game.damageSelfMitigated || 0)
+  const teamTaken =
+    (game.teamTotalDamageTaken || 0) + (game.teamDamageSelfMitigated || 0)
+  const takenShare = taken / Math.max(teamTaken, 1)
+  const healShare = (game.totalHeal || 0) / Math.max(game.teamTotalHeal || 0, 1)
+  const controlShare =
+    (game.enemyChampionImmobilizations || 0) /
+    Math.max(game.teamEnemyChampionImmobilizations || 0, 1)
+
+  const kpm = kills / minutes
+  const killShare = kills / Math.max(teamKills, 1)
+  const participation = (kills + assists) / Math.max(teamKills, 1)
+  const killJoy =
+    100 *
+    (0.38 * clamp01(kpm / 1.2) +
+      0.27 * clamp01(killShare / 0.36) +
+      0.2 * clamp01(participation / 0.78) +
+      0.15 * clamp01(kills / 22))
+
+  const dpm = damage / minutes
+  const damagePerGold = damage / Math.max(gold, 1)
+  const damageJoy =
+    100 *
+    (0.5 * clamp01(dmgShare / 0.4) +
+      0.3 * clamp01(dpm / 3600) +
+      0.2 * clamp01(damagePerGold / 3.2))
+
+  const margin = (teamKills - enemyKills) / Math.max(teamKills + enemyKills, 1)
+  const winValue = game.win ? 1 : 0
+  const domination =
+    100 *
+    (0.5 * winValue +
+      0.3 * clamp01((margin + 0.15) / 0.6) +
+      0.2 * winValue * clamp01((20 - minutes) / 8))
+
+  const frustration =
+    100 *
+    (0.45 * clamp01((deaths - 13) / 9) +
+      0.3 * clamp01((0.14 - dmgShare) / 0.1) +
+      0.25 * (!game.win && margin < -0.25 ? 1 : 0))
+
+  const genericRaw = Math.max(
+    0,
+    Math.min(100, 0.44 * killJoy + 0.34 * damageJoy + 0.22 * domination - 0.1 * frustration),
+  )
+
+  const augmentIds = (game.augmentIds || []).filter((id) => id > 0)
+  const weights = augmentWeights(augmentIds, options.augmentRarity)
+  const itemCount = (game.itemIds || []).filter((id) => id > 0).length
+  const buildJoy =
+    (100 *
+      (0.3 * clamp01((weights.count - 3) / 3) +
+        0.25 * clamp01((weights.gold * 0.9 + weights.prism * 1.3 + weights.silver * 0.4) / 6) +
+        0.18 * clamp01(itemCount / 7) +
+        0.15 * clamp01(goldShare / 0.28))) /
+    0.88
+
+  let highlight = 0
+  if (deaths === 0 && kills >= 8) highlight = 1
+  if (kills >= 20) highlight = 1
+  if (game.win && dmgShare >= 0.4) highlight = 1
+  if (deaths <= 1 && kills >= 12) highlight = Math.max(highlight, 0.9)
+  if (kills >= 15 && dmgShare >= 0.35) highlight = Math.max(highlight, 0.75)
+  if (!game.win && kills >= 15 && dmgShare >= 0.35) highlight = Math.max(highlight, 0.6)
+
+  const combo =
+    (dataset.combos[String(game.championId)] || []).find(
+      (entry) => entry.power >= 55 && augmentIds.includes(entry.a) && augmentIds.includes(entry.b),
+    ) || null
+
+  const generic = calibrateGeneric(genericRaw, dataset.anchors)
+  const partial: GameSatisfaction = {
+    gameId: game.gameId,
+    gameCreation: game.gameCreation,
+    championId: game.championId,
+    win: Boolean(game.win),
+    kills,
+    deaths,
+    assists,
+    duration,
+    dmgShare,
+    goldShare,
+    takenShare,
+    healShare,
+    controlShare,
+    generic,
+    score: 0,
+    adjustedBase: 0,
+    combo,
+    arch: combo?.arch ?? "generic",
+    killJoy,
+    damageJoy,
+    domination,
+    buildJoy,
+    highlightJoy: 100 * highlight,
+  }
+
+  const executed = executionScore(partial, partial.arch)
+  const adjusted = combo ? 0.45 * generic + 0.55 * executed : generic
+  const baseCap = Math.min(72, adjusted)
+  const comboPower = combo?.power ?? 0
+  partial.adjustedBase = round1(adjusted)
+  partial.score = round1(
+    Math.min(
+      100,
+      baseCap * (1 + (0.45 * comboPower) / 100) +
+        0.04 * partial.buildJoy +
+        0.02 * partial.highlightJoy,
+    ),
+  )
+  return partial
+}
+
+/** 从装备/强化资产表构建「强化 id → 稀有度」映射。 */
+export function buildAugmentRarityMap(augments: GameAssetEntry[]) {
+  const map = new Map<number, string>()
+  for (const augment of augments) {
+    if (!augment?.id) continue
+    const rarity = (augment.rarity || "").replace(/^k/, "").toLowerCase()
+    if (RARITY_WEIGHT[rarity]) map.set(augment.id, rarity)
+  }
+  return map
+}
+
+function archCnOf(arch: SatisfactionArch) {
+  const map: Record<SatisfactionArch, string> = {
+    burst: "爆发秒人",
+    siege: "居家办公",
+    tank: "不死战神",
+    utility: "团队发动机",
+    generic: "通用强化",
+  }
+  return map[arch]
+}
+
+function buildConclusion(
+  profile: Omit<SatisfactionProfile, "conclusion">,
+  championNameOf: (championId: number) => string,
+) {
+  const best = profile.best
+  const worst = profile.worst
+  const parts = [
+    `近 ${profile.sampleGames} 局平均 ${profile.avg.toFixed(1)} 分，超过全服 ${Math.round(profile.percentile)}% 的玩家`,
+  ]
+  if (best) {
+    parts.push(`最爽 ${best.score.toFixed(1)} 分（${championNameOf(best.championId)}）`)
+  }
+  if (worst) {
+    parts.push(`最憋屈 ${worst.score.toFixed(1)} 分（${championNameOf(worst.championId)}）`)
+  }
+  let text = `${parts.join("；")}。`
+  if (profile.bestCombo) {
+    text += `其中 ${profile.comboGames} 局凑出了英雄专属胡法，最强的是「${profile.bestCombo.label}」（${profile.bestCombo.archCn}）。`
+  } else {
+    text += `近 ${profile.sampleGames} 局还没凑出英雄专属胡法，爽感主要靠基础击杀。`
+  }
+  return text
+}
+
+export interface BuildProfileOptions extends ScoreGameOptions {
+  limit?: number
+  championNameOf?: (championId: number) => string
+}
+
+/** 聚合近 N 局（默认 50）为画像。输入顺序按时间倒序，与战绩列表一致。 */
+export function buildSatisfactionProfile(
+  games: RecentGame[],
+  options: BuildProfileOptions = {},
+): SatisfactionProfile {
+  const scored: GameSatisfaction[] = []
+  for (const game of games) {
+    const result = scoreGame(game, options)
+    if (result) scored.push(result)
+  }
+  scored.sort((left, right) => right.gameCreation - left.gameCreation)
+  const limit = options.limit ?? 50
+  const sample = scored.slice(0, limit)
+  if (!sample.length) return emptyProfile()
+
+  const dataset = options.dataset ?? satisfactionData
+  const scores = sample.map((game) => game.score)
+  const sorted = [...scores].sort((left, right) => left - right)
+  const avg = scores.reduce((sum, value) => sum + value, 0) / scores.length
+  const std = Math.sqrt(
+    scores.reduce((sum, value) => sum + (value - avg) ** 2, 0) / scores.length,
+  )
+  const median = quantile(sorted, 0.5)
+  const p90 = quantile(sorted, 0.9)
+  const highRate = scores.filter((value) => value >= 75).length / scores.length
+  const lowRate = scores.filter((value) => value < 40).length / scores.length
+  const winRate = sample.filter((game) => game.win).length / sample.length
+
+  const recent = sample.slice(0, 10)
+  const previous = sample.slice(10, 20)
+  const mean = (list: GameSatisfaction[]) =>
+    list.length ? list.reduce((sum, game) => sum + game.score, 0) / list.length : 0
+  const trend = previous.length >= 5 ? mean(recent) - mean(previous) : 0
+
+  const dims: SatisfactionDimensions = {
+    kill: sample.reduce((sum, game) => sum + game.killJoy, 0) / sample.length,
+    damage: sample.reduce((sum, game) => sum + game.damageJoy, 0) / sample.length,
+    build: sample.reduce((sum, game) => sum + game.buildJoy, 0) / sample.length,
+    domination: sample.reduce((sum, game) => sum + game.domination, 0) / sample.length,
+    highlight: sample.reduce((sum, game) => sum + game.highlightJoy, 0) / sample.length,
+    combo: sample.reduce((sum, game) => sum + (game.combo?.power ?? 0), 0) / sample.length,
+  }
+
+  const comboGames = sample.filter((game) => game.combo).length
+  const comboRate = comboGames / sample.length
+  const archCount: Record<string, number> = {}
+  for (const game of sample) {
+    if (!game.combo) continue
+    archCount[game.combo.arch] = (archCount[game.combo.arch] || 0) + 1
+  }
+  const percentile = satisfactionPercentile(avg, dataset.populationCurve)
+
+  let persona = "炮台型"
+  if (comboRate >= 0.25) persona = "胡法玩家"
+  else if (dims.kill >= dims.damage) persona = "收割型"
+
+  let constitution = "难爽体质"
+  if (percentile >= 90) constitution = "天选爽人"
+  else if (percentile >= 70) constitution = "易爽体质"
+  else if (percentile >= 30) constitution = "普通体质"
+
+  const tags = [persona, constitution]
+  if (comboRate >= 0.2) tags.push("胡法大成")
+  if (highRate >= 0.3) tags.push("常爽")
+  if (lowRate >= 0.3) tags.push("常坐牢")
+  if (std >= 18) tags.push("大起大落")
+  else if (std <= 9) tags.push("稳定发挥")
+  if (trend >= 6) tags.push("最近回暖")
+  else if (trend <= -6) tags.push("最近降温")
+  if ((archCount.burst || 0) >= 2) tags.push("双爆信徒")
+  if ((archCount.siege || 0) >= 2) tags.push("居家办公")
+  if (dims.kill >= 72) tags.push("杀神")
+  if (dims.damage >= 72) tags.push("炮台")
+  if (winRate >= 0.6 && avg < 55) tags.push("躺赢型")
+  if (winRate <= 0.4 && avg >= 58) tags.push("悲壮型")
+
+  const best = sample.reduce((left, right) => (right.score > left.score ? right : left))
+  const worst = sample.reduce((left, right) => (right.score < left.score ? right : left))
+  const bestCombo = sample
+    .map((game) => game.combo)
+    .filter((combo): combo is SatisfactionCombo => Boolean(combo))
+    .reduce<SatisfactionCombo | null>(
+      (best, current) => (!best || current.power > best.power ? current : best),
+      null,
+    )
+
+  const championNameOf =
+    options.championNameOf ??
+    ((championId: number) =>
+      dataset.heroes.find((hero) => hero.id === championId)?.name ?? String(championId))
+
+  const profile: SatisfactionProfile = {
+    games: sample,
+    sampleGames: sample.length,
+    avg: round1(avg),
+    median: round1(median),
+    p90: round1(p90),
+    max: round1(sorted[sorted.length - 1]),
+    min: round1(sorted[0]),
+    std: round1(std),
+    trend: round1(trend),
+    highRate,
+    lowRate,
+    winRate,
+    percentile,
+    dims,
+    comboGames,
+    comboRate,
+    archCount,
+    persona,
+    constitution,
+    tags,
+    conclusion: "",
+    best,
+    worst,
+    bestCombo,
+    dataReady: true,
+  }
+  profile.conclusion = buildConclusion(profile, championNameOf)
+  return profile
+}
+
+/** 该英雄的胡法列表（已按强度排序）；无数据返回空数组。 */
+export function heroCombos(championId: number, dataset = satisfactionData) {
+  return dataset.combos[String(championId)] || []
+}
+
+export function archLabel(arch: SatisfactionArch | string) {
+  if (arch === "burst" || arch === "siege" || arch === "tank" || arch === "utility" || arch === "generic") {
+    return archCnOf(arch)
+  }
+  return String(arch)
+}
+
+/** 榜单：默认按爽度，可切换独特爽法或同定位。 */
+export type FunRankMode = "fun" | "unique" | "role"
+
+export function rankHeroes(
+  dataset: SatisfactionDataset,
+  mode: FunRankMode,
+  role?: string,
+): HeroFunRow[] {
+  const rows = dataset.heroes.filter((hero) => !role || hero.role === role)
+  const sorted = [...rows]
+  if (mode === "unique") sorted.sort((left, right) => right.unique - left.unique)
+  else if (mode === "role") sorted.sort((left, right) => right.fun - left.fun)
+  else sorted.sort((left, right) => right.fun - left.fun)
+  return sorted
+}
