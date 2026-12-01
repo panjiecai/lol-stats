@@ -39,3 +39,6 @@ wx-sender/wxid_*/
 # 推送截图与本地工作记录
 screenshots/
 .workbuddy/
+
+# 发布到 WorkBuddy 站点时生成的标记文件
+.wbapp_*.genie

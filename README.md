@@ -297,6 +297,43 @@ cargo check --manifest-path .\src-tauri\Cargo.toml
 cargo test --manifest-path .\src-tauri\Cargo.toml
 ```
 
+## 公开网页（可选）
+
+`site/` 是一份可以独立发布的静态网页：英雄爽度榜用打包好的数据，任何人都能看；
+「我的爽感」通过本机只读接口读访问者自己电脑上的缓存。
+
+```bash
+npm run dev:site     # 本地预览（http://localhost:1430）
+npm run build:site   # 产出 site-dist/，拿去托管即可
+```
+
+应用启动时会在 `127.0.0.1:17890` 起一个**只读** HTTP 服务：
+
+| 接口 | 说明 |
+| --- | --- |
+| `/api/health` | 本机缓存概况（局数、玩家数、版本），含 `tunnel` / `share` 字段 |
+| `/api/players` | 缓存里出现过的玩家，按对局数倒序 |
+| `/api/recent?puuid=&limit=&queue=` | 某位玩家的逐局数据，字段与 `RecentGame` 一致 |
+| `/share` | 302 跳到「当前隧道地址 + 站点」拼好的分享链接 |
+
+服务以只读方式打开 SQLite、只绑回环地址；设 `LOL_STATS_API=0` 可关闭。
+
+> **浏览器会拦一次**：Chrome 142+ / Edge 143+ 的 Local Network Access 要求公网页面访问
+> `127.0.0.1` 前先弹权限框，而且只能由用户点击触发。所以网页里首次连接必须点一下按钮，
+> 页面加载时自动请求会被直接拒绝（控制台报 `Permission was denied ... loopback address space`）。
+> 连 `?api=` 里的公网 https 地址不受这条限制。
+
+### 让别人查你这台电脑
+
+应用启动时会顺带拉起 `cloudflared`（找 exe 同目录，其次是 `E:\softs\cloudflared\`），
+把同一批接口映射成 `https://xxx.trycloudflare.com`。浏览器打开
+`http://127.0.0.1:17890/share` 会跳到拼好的分享链接，地址栏里那条发给朋友即可；
+网页右上角的连接徽标展开也能直接复制。
+
+- 隧道地址每次启动都会变，旧链接会失效，重发一次就好。
+- `LOL_STATS_TUNNEL=0` 可关闭；没装 cloudflared 时自动跳过，只保留本机接口。
+- 隧道开着等于把这批只读接口暴露到公网（URL 随机、不可枚举），介意就别开。
+
 ## 打包
 
 项目默认使用中文 NSIS 安装界面：

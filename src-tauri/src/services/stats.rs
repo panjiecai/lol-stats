@@ -2218,7 +2218,7 @@ fn match_detail_from_game(game: Game) -> MatchDetailResponse {
     }
 }
 
-fn participant_to_recent_game(game: &Game, participant: &Participant) -> RecentGame {
+pub(crate) fn participant_to_recent_game(game: &Game, participant: &Participant) -> RecentGame {
     let cs = participant.stats.total_minions_killed + participant.stats.neutral_minions_killed;
     let team_totals = team_totals_for_participant(game, participant);
     let game_totals = game_totals(game);
@@ -3618,7 +3618,7 @@ fn normalize_puuid(puuid: &str) -> String {
     puuid.trim().to_ascii_lowercase()
 }
 
-fn identity_for_participant(game: &Game, participant_id: u32) -> IdentityPlayer {
+pub(crate) fn identity_for_participant(game: &Game, participant_id: u32) -> IdentityPlayer {
     game.participant_identities
         .iter()
         .find(|identity| identity.participant_id == participant_id)

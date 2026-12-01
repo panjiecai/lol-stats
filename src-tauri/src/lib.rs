@@ -1,4 +1,5 @@
 mod commands;
+mod local_api;
 mod services;
 mod wx_service;
 
@@ -10,6 +11,8 @@ pub fn run() {
             commands::initialize_player_elo_jobs();
             // 微信推送服务跟着应用一起起，退出时由 RunEvent::Exit 回收
             wx_service::start();
+            // 只读的本地 HTTP API，给公开网页（含已发布站点）查本机缓存用。
+            local_api::start();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -60,6 +63,8 @@ pub fn run() {
         // Job Object 的 KILL_ON_JOB_CLOSE 也会兜住。
         if matches!(event, tauri::RunEvent::Exit) {
             wx_service::stop();
+            // 隧道是子进程，不跟着一起收会一直挂在后台。
+            local_api::stop();
         }
     });
 }
